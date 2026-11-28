@@ -38,8 +38,11 @@ export function SearchToolbar({
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<CitySearchResult[]>([]);
   const [openDropdown, setOpenDropdown] = useState(false);
+  const [highlightedIdx, setHighlightedIdx] = useState<number>(-1);
   const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const listboxId = 'city-search-listbox';
 
   const featuredCities = URBAN_CITY_SEEDS.filter((c) => FEATURED_CITY_IDS.includes(c.id));
 
@@ -47,6 +50,7 @@ export function SearchToolbar({
     const handleOutside = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setOpenDropdown(false);
+        setHighlightedIdx(-1);
       }
     };
     document.addEventListener('mousedown', handleOutside);
@@ -57,42 +61,89 @@ export function SearchToolbar({
     const trimmed = query.trim();
     if (!trimmed) {
       setResults([]);
+      setHighlightedIdx(-1);
       return;
     }
 
-    let cancelled = false;
+    const controller = new AbortController();
     setSearching(true);
     const timer = setTimeout(async () => {
-      const found = await searchUrbanCities(trimmed);
-      if (!cancelled) {
-        setResults(found);
-        setSearching(false);
+      try {
+        const found = await searchUrbanCities(trimmed, controller.signal);
+        if (!controller.signal.aborted) {
+          setResults(found);
+          setHighlightedIdx(-1);
+          setSearching(false);
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setSearching(false);
+        }
       }
     }, 180);
 
     return () => {
-      cancelled = true;
+      controller.abort();
       clearTimeout(timer);
     };
   }, [query]);
 
   const handleChoose = (city: CitySearchResult) => {
     setQuery('');
+    setSearchError(null);
     setOpenDropdown(false);
+    setHighlightedIdx(-1);
     onSelectCity(city);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = query.trim();
-    if (!trimmed) return;
+    if (!trimmed) {
+      setSearchError('Enter a city name to check air quality.');
+      return;
+    }
+
+    setSearchError(null);
+    if (openDropdown && highlightedIdx >= 0 && results[highlightedIdx]) {
+      handleChoose(results[highlightedIdx]);
+      return;
+    }
+
     setSearching(true);
-    const found = await searchUrbanCities(trimmed);
-    setSearching(false);
-    if (found.length > 0) {
-      handleChoose(found[0]);
+    try {
+      const found = await searchUrbanCities(trimmed);
+      setSearching(false);
+      if (found.length > 0) {
+        handleChoose(found[0]);
+      }
+    } catch {
+      setSearching(false);
     }
   };
+
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape') {
+      setOpenDropdown(false);
+      setHighlightedIdx(-1);
+      return;
+    }
+    if (!openDropdown || results.length === 0) return;
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setHighlightedIdx((prev) => (prev + 1) % results.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setHighlightedIdx((prev) => (prev <= 0 ? results.length - 1 : prev - 1));
+    }
+  };
+
+  const showDropdown = openDropdown && query.trim().length > 0;
+  const activeOptionId =
+    showDropdown && highlightedIdx >= 0 && results[highlightedIdx]
+      ? `city-option-${results[highlightedIdx].id}`
+      : undefined;
 
   return (
     <section aria-label="City search and monitoring controls" className="space-y-4">
@@ -113,10 +164,10 @@ export function SearchToolbar({
         </div>
       )}
 
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        {/* Search Input with Autocomplete */}
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+        {/* Search Input with Accessible Combobox */}
         <div ref={containerRef} className="relative w-full lg:max-w-md">
-          <form onSubmit={handleSubmit} className="relative flex items-center">
+          <form onSubmit={handleSubmit} noValidate className="relative flex items-center">
             <label htmlFor="city-search" className="sr-only">
               Search city or urban monitoring zone
             </label>
@@ -127,22 +178,29 @@ export function SearchToolbar({
             <input
               id="city-search"
               type="text"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={showDropdown}
+              aria-controls={showDropdown ? listboxId : undefined}
+              aria-activedescendant={activeOptionId}
+              aria-invalid={searchError ? 'true' : 'false'}
               value={query}
               onFocus={() => {
                 if (query.trim()) setOpenDropdown(true);
               }}
               onChange={(e) => {
                 setQuery(e.target.value);
+                if (searchError) setSearchError(null);
                 setOpenDropdown(true);
               }}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  setOpenDropdown(false);
-                }
-              }}
+              onKeyDown={handleInputKeyDown}
               placeholder="Search any city (e.g., Tokyo, Paris, Chicago)…"
               autoComplete="off"
-              className="h-11 w-full rounded-lg border border-slate-200 bg-white pl-10 pr-24 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:border-blue-700 focus:outline-none"
+              className={`h-11 w-full rounded-lg border bg-white pl-10 pr-24 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:outline-none ${
+                searchError
+                  ? 'border-rose-400 focus:border-rose-600'
+                  : 'border-slate-200 focus:border-blue-700'
+              }`}
             />
             <button
               type="submit"
@@ -152,8 +210,15 @@ export function SearchToolbar({
             </button>
           </form>
 
-          {openDropdown && query.trim().length > 0 && (
+          {searchError && (
+            <p role="alert" className="mt-1.5 text-xs font-medium text-rose-700">
+              {searchError}
+            </p>
+          )}
+
+          {showDropdown && (
             <div
+              id={listboxId}
               role="listbox"
               aria-label="Matching cities"
               className="absolute left-0 right-0 top-12 z-20 max-h-72 overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg"
@@ -165,26 +230,33 @@ export function SearchToolbar({
                   Press Enter to check air quality for "{query.trim()}".
                 </div>
               ) : (
-                results.map((city) => (
-                  <button
-                    key={city.id}
-                    type="button"
-                    role="option"
-                    aria-selected={city.id === activeCityId}
-                    onClick={() => handleChoose(city)}
-                    className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-sm transition-colors hover:bg-slate-50"
-                  >
-                    <span className="font-medium text-slate-900">
-                      {city.name}
-                      <span className="font-normal text-slate-500">
-                        {city.region ? `, ${city.region}` : ''} · {city.country}
+                results.map((city, idx) => {
+                  const isHighlighted = idx === highlightedIdx;
+                  return (
+                    <button
+                      key={city.id}
+                      id={`city-option-${city.id}`}
+                      type="button"
+                      role="option"
+                      aria-selected={city.id === activeCityId || isHighlighted}
+                      onMouseEnter={() => setHighlightedIdx(idx)}
+                      onClick={() => handleChoose(city)}
+                      className={`flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-sm transition-colors ${
+                        isHighlighted ? 'bg-slate-100' : 'hover:bg-slate-50'
+                      }`}
+                    >
+                      <span className="font-medium text-slate-900">
+                        {city.name}
+                        <span className="font-normal text-slate-500">
+                          {city.region ? `, ${city.region}` : ''} · {city.country}
+                        </span>
                       </span>
-                    </span>
-                    <span className="font-mono text-xs tabular-nums text-slate-400 shrink-0">
-                      {city.latitude.toFixed(2)}, {city.longitude.toFixed(2)}
-                    </span>
-                  </button>
-                ))
+                      <span className="font-mono text-xs tabular-nums text-slate-400 shrink-0">
+                        {city.latitude.toFixed(2)}, {city.longitude.toFixed(2)}
+                      </span>
+                    </button>
+                  );
+                })
               )}
             </div>
           )}
@@ -227,7 +299,11 @@ export function SearchToolbar({
             type="button"
             onClick={onToggleSaveCurrent}
             aria-pressed={isCurrentSaved}
-            aria-label={isCurrentSaved ? `Remove ${activeCityName} from saved` : `Save ${activeCityName}`}
+            aria-label={
+              isCurrentSaved
+                ? `Remove ${activeCityName} from saved`
+                : `Save ${activeCityName}`
+            }
             className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
               isCurrentSaved
                 ? 'border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100'
@@ -254,7 +330,9 @@ export function SearchToolbar({
           >
             <GitCompareArrows className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>
-              {isCurrentCompared ? `In Compare (${compareCount}/3)` : `Compare (${compareCount}/3)`}
+              {isCurrentCompared
+                ? `In Compare (${compareCount}/3)`
+                : `Compare (${compareCount}/3)`}
             </span>
           </button>
         </div>

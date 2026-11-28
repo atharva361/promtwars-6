@@ -9,6 +9,7 @@ import {
   getEuAqiCategory,
   getWhoRatio,
 } from '../utils/airQuality';
+import { computeAqiGaugeGeometry } from '../utils/chartGeometry';
 
 interface AqiOverviewSectionProps {
   city: CityAirQualityData;
@@ -28,36 +29,8 @@ export function AqiOverviewSection({
   const category =
     scale === 'us' ? getAqiCategory(city.usAqi) : getEuAqiCategory(city.euAqi);
   const dominantMeta = POLLUTANT_CATALOG.find((p) => p.key === composite.dominantPollutant);
+  const gauge = computeAqiGaugeGeometry(displayedScore, scale);
 
-  // Gauge geometry (220-degree arc from -200deg to +20deg)
-  const maxGauge = scale === 'us' ? 300 : 120;
-  const clampedFraction = Math.min(1, Math.max(0, displayedScore / maxGauge));
-  const radius = 84;
-  const cx = 110;
-  const cy = 104;
-  const startAngle = -205;
-  const endAngle = 25;
-  const totalSpan = endAngle - startAngle; // 230 deg
-  const currentAngle = startAngle + totalSpan * clampedFraction;
-
-  const polarToCartesian = (deg: number) => {
-    const rad = (deg * Math.PI) / 180;
-    return {
-      x: cx + radius * Math.cos(rad),
-      y: cy + radius * Math.sin(rad),
-    };
-  };
-
-  const describeArc = (a1: number, a2: number) => {
-    const p1 = polarToCartesian(a1);
-    const p2 = polarToCartesian(a2);
-    const largeArc = a2 - a1 <= 180 ? 0 : 1;
-    return `M ${p1.x.toFixed(2)} ${p1.y.toFixed(2)} A ${radius} ${radius} 0 ${largeArc} 1 ${p2.x.toFixed(
-      2
-    )} ${p2.y.toFixed(2)}`;
-  };
-
-  const needleTip = polarToCartesian(currentAngle);
   const observedTimeLabel = (() => {
     const dt = new Date(city.observedAt);
     if (Number.isNaN(dt.getTime())) return 'Recent';
@@ -127,7 +100,7 @@ export function AqiOverviewSection({
               >
                 {/* Background Track */}
                 <path
-                  d={describeArc(startAngle, endAngle)}
+                  d={gauge.trackPath}
                   fill="none"
                   stroke="#E2E8F0"
                   strokeWidth="14"
@@ -135,7 +108,7 @@ export function AqiOverviewSection({
                 />
                 {/* Active Measurement Arc */}
                 <path
-                  d={describeArc(startAngle, Math.max(startAngle + 2, currentAngle))}
+                  d={gauge.activePath}
                   fill="none"
                   stroke={category.strokeHex}
                   strokeWidth="14"
@@ -143,8 +116,8 @@ export function AqiOverviewSection({
                 />
                 {/* Indicator Marker */}
                 <circle
-                  cx={needleTip.x}
-                  cy={needleTip.y}
+                  cx={gauge.needleTip.x}
+                  cy={gauge.needleTip.y}
                   r="6"
                   fill="#FFFFFF"
                   stroke={category.strokeHex}
@@ -152,8 +125,8 @@ export function AqiOverviewSection({
                 />
                 {/* Central Numeric Value */}
                 <text
-                  x={cx}
-                  y={cy - 4}
+                  x={gauge.cx}
+                  y={gauge.cy - 4}
                   textAnchor="middle"
                   className="font-mono text-4xl font-semibold tabular-nums"
                   fill="#0F172A"
@@ -161,8 +134,8 @@ export function AqiOverviewSection({
                   {displayedScore}
                 </text>
                 <text
-                  x={cx}
-                  y={cy + 20}
+                  x={gauge.cx}
+                  y={gauge.cy + 20}
                   textAnchor="middle"
                   className="font-mono text-[11px] font-medium"
                   fill="#64748B"

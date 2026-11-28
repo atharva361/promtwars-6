@@ -23,9 +23,22 @@ export interface CitySearchResult {
 
 const REQUEST_TIMEOUT_MS = 4500;
 
-async function fetchJsonWithTimeout<T>(url: string): Promise<T> {
+async function fetchJsonWithTimeout<T>(
+  url: string,
+  externalSignal?: AbortSignal
+): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
   try {
     const res = await fetch(url, { signal: controller.signal });
     if (!res.ok) {
@@ -34,10 +47,16 @@ async function fetchJsonWithTimeout<T>(url: string): Promise<T> {
     return (await res.json()) as T;
   } finally {
     clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
   }
 }
 
-export async function searchUrbanCities(query: string): Promise<CitySearchResult[]> {
+export async function searchUrbanCities(
+  query: string,
+  signal?: AbortSignal
+): Promise<CitySearchResult[]> {
   const trimmed = query.trim();
   if (!trimmed) {
     return URBAN_CITY_SEEDS.slice(0, 6).map((s) => ({
@@ -81,7 +100,7 @@ export async function searchUrbanCities(query: string): Promise<CitySearchResult
         longitude: number;
         timezone?: string;
       }>;
-    }>(url);
+    }>(url, signal);
 
     if (data.results && data.results.length > 0) {
       return data.results.map((r) => ({
@@ -94,7 +113,10 @@ export async function searchUrbanCities(query: string): Promise<CitySearchResult
         timezone: r.timezone ?? 'auto',
       }));
     }
-  } catch {
+  } catch (err) {
+    if (signal?.aborted) {
+      throw err;
+    }
     // Graceful fallback to local catalog
   }
 
@@ -155,7 +177,10 @@ interface OpenMeteoWeatherResponse {
   };
 }
 
-export async function fetchCityAirQuality(city: CitySearchResult): Promise<CityAirQualityData> {
+export async function fetchCityAirQuality(
+  city: CitySearchResult,
+  signal?: AbortSignal
+): Promise<CityAirQualityData> {
   const presetMatch = URBAN_CITY_SEEDS.find(
     (s) => s.id === city.id || s.name.toLowerCase() === city.name.toLowerCase()
   );
@@ -165,8 +190,8 @@ export async function fetchCityAirQuality(city: CitySearchResult): Promise<CityA
     const wxUrl = `https://api.open-meteo.com/v1/forecast?latitude=${city.latitude}&longitude=${city.longitude}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m&timezone=auto`;
 
     const [aqData, wxData] = await Promise.all([
-      fetchJsonWithTimeout<OpenMeteoAirResponse>(aqUrl),
-      fetchJsonWithTimeout<OpenMeteoWeatherResponse>(wxUrl).catch(() => null),
+      fetchJsonWithTimeout<OpenMeteoAirResponse>(aqUrl, signal),
+      fetchJsonWithTimeout<OpenMeteoWeatherResponse>(wxUrl, signal).catch(() => null),
     ]);
 
     if (!aqData.current) {

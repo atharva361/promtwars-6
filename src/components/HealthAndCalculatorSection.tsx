@@ -11,7 +11,15 @@ interface HealthAndCalculatorSectionProps {
   activeCity: CityAirQualityData;
 }
 
-export function HealthAndCalculatorSection({ activeCity }: HealthAndCalculatorSectionProps) {
+function clampNumericInput(raw: string, max: number): number {
+  const parsed = Number.parseFloat(raw);
+  if (!Number.isFinite(parsed)) return 0;
+  return Math.min(max, Math.max(0, parsed));
+}
+
+export function HealthAndCalculatorSection({
+  activeCity,
+}: HealthAndCalculatorSectionProps) {
   const guidance = getExposureGuidance(activeCity.usAqi);
 
   const [pm25, setPm25] = useState<number>(activeCity.pollutants.pm25);
@@ -28,7 +36,9 @@ export function HealthAndCalculatorSection({ activeCity }: HealthAndCalculatorSe
 
   const calcResult = calculateCompositeAqi({ pm25, pm10, o3, no2 });
   const calcCategory = getAqiCategory(calcResult.usAqi);
-  const dominantMeta = POLLUTANT_CATALOG.find((p) => p.key === calcResult.dominantPollutant);
+  const dominantMeta = POLLUTANT_CATALOG.find(
+    (p) => p.key === calcResult.dominantPollutant
+  );
 
   const handleSyncCity = () => {
     setPm25(activeCity.pollutants.pm25);
@@ -43,6 +53,49 @@ export function HealthAndCalculatorSection({ activeCity }: HealthAndCalculatorSe
     return 'text-rose-700';
   };
 
+  const sliders = [
+    {
+      id: 'calc-pm25',
+      numId: 'calc-pm25-num',
+      label: 'PM2.5 Fine Particulate (µg/m³)',
+      value: pm25,
+      onChange: setPm25,
+      max: 350,
+      step: 0.5,
+      subIndex: calcResult.subIndices.pm25,
+    },
+    {
+      id: 'calc-pm10',
+      numId: 'calc-pm10-num',
+      label: 'PM10 Coarse Particulate (µg/m³)',
+      value: pm10,
+      onChange: setPm10,
+      max: 500,
+      step: 1,
+      subIndex: calcResult.subIndices.pm10,
+    },
+    {
+      id: 'calc-o3',
+      numId: 'calc-o3-num',
+      label: 'Ground-Level Ozone O₃ (µg/m³)',
+      value: o3,
+      onChange: setO3,
+      max: 260,
+      step: 1,
+      subIndex: calcResult.subIndices.o3,
+    },
+    {
+      id: 'calc-no2',
+      numId: 'calc-no2-num',
+      label: 'Nitrogen Dioxide NO₂ (µg/m³)',
+      value: no2,
+      onChange: setNo2,
+      max: 250,
+      step: 1,
+      subIndex: calcResult.subIndices.no2,
+    },
+  ];
+
   return (
     <section
       id="calculator"
@@ -52,25 +105,35 @@ export function HealthAndCalculatorSection({ activeCity }: HealthAndCalculatorSe
       {/* Left: Health & Outdoor Activity Guidance */}
       <div className="rounded-xl border border-slate-200 bg-white p-6 lg:col-span-6">
         <div className="border-b border-slate-100 pb-4">
-          <h2 id="guidance-heading" className="font-display text-lg font-semibold text-slate-900">
+          <h2
+            id="guidance-heading"
+            className="font-display text-lg font-semibold text-slate-900"
+          >
             Health & Outdoor Exposure Guidance
           </h2>
           <p className="mt-0.5 text-xs text-slate-500">
-            Evidence-based recommendations calibrated for {activeCity.name} (US AQI {activeCity.usAqi})
+            Evidence-based recommendations calibrated for {activeCity.name} (US AQI{' '}
+            {activeCity.usAqi})
           </p>
         </div>
 
         <dl className="mt-4 divide-y divide-slate-100 text-sm">
           <div className="py-3 first:pt-0">
-            <dt className="text-xs font-semibold text-slate-500">General Population</dt>
+            <dt className="text-xs font-semibold text-slate-500">
+              General Population
+            </dt>
             <dd className="mt-1 text-slate-800">{guidance.generalPublic}</dd>
           </div>
           <div className="py-3">
-            <dt className="text-xs font-semibold text-slate-500">Sensitive Groups (Asthma, Children, Elderly)</dt>
+            <dt className="text-xs font-semibold text-slate-500">
+              Sensitive Groups (Asthma, Children, Elderly)
+            </dt>
             <dd className="mt-1 text-slate-800">{guidance.sensitiveGroups}</dd>
           </div>
           <div className="py-3">
-            <dt className="text-xs font-semibold text-slate-500">Indoor Ventilation & Filtration</dt>
+            <dt className="text-xs font-semibold text-slate-500">
+              Indoor Ventilation & Filtration
+            </dt>
             <dd className="mt-1 text-slate-800">{guidance.ventilation}</dd>
           </div>
           <div className="py-3 last:pb-0">
@@ -80,7 +143,9 @@ export function HealthAndCalculatorSection({ activeCity }: HealthAndCalculatorSe
         </dl>
 
         <div className="mt-5 border-t border-slate-200 pt-4">
-          <h3 className="text-xs font-semibold text-slate-500">Activity Suitability Matrix</h3>
+          <h3 className="text-xs font-semibold text-slate-500">
+            Activity Suitability Matrix
+          </h3>
           <div className="mt-2 divide-y divide-slate-100">
             {guidance.activities.map((item) => (
               <div
@@ -90,7 +155,9 @@ export function HealthAndCalculatorSection({ activeCity }: HealthAndCalculatorSe
                 <span className="font-medium text-slate-900">{item.activity}</span>
                 <div className="flex items-center gap-3 text-right">
                   <span className="text-slate-500">{item.windowNote}</span>
-                  <span className={`font-semibold ${statusTone(item.status)}`}>{item.status}</span>
+                  <span className={`font-semibold ${statusTone(item.status)}`}>
+                    {item.status}
+                  </span>
                 </div>
               </div>
             ))}
@@ -124,12 +191,17 @@ export function HealthAndCalculatorSection({ activeCity }: HealthAndCalculatorSe
           data-testid="calculator-result"
         >
           <div>
-            <div className="text-xs font-medium text-slate-600">Simulated Composite Index</div>
-            <div className={`mt-0.5 font-display text-lg font-bold ${calcCategory.textClass}`}>
+            <div className="text-xs font-medium text-slate-600">
+              Simulated Composite Index
+            </div>
+            <div
+              className={`mt-0.5 font-display text-lg font-bold ${calcCategory.textClass}`}
+            >
               {calcCategory.label}
             </div>
             <div className="mt-0.5 text-xs text-slate-600">
-              Instantaneous EPA 2024 · Dominant: {dominantMeta?.symbol ?? 'PM2.5'} · EU Band {calcResult.euEaqiBand}/6 ({calcResult.euEaqiLabel})
+              Instantaneous EPA 2024 · Dominant: {dominantMeta?.symbol ?? 'PM2.5'} · EU Band{' '}
+              {calcResult.euEaqiBand}/6 ({calcResult.euEaqiLabel})
             </div>
           </div>
           <div className="text-right">
@@ -142,89 +214,43 @@ export function HealthAndCalculatorSection({ activeCity }: HealthAndCalculatorSe
 
         {/* Interactive Concentration Controls */}
         <div className="mt-5 space-y-4">
-          <div>
-            <div className="flex items-center justify-between text-xs">
-              <label htmlFor="calc-pm25" className="font-semibold text-slate-800">
-                PM2.5 Fine Particulate (µg/m³)
-              </label>
-              <span className="font-mono tabular-nums text-slate-600">
-                {pm25.toFixed(1)} µg/m³ · Sub-index {calcResult.subIndices.pm25}
-              </span>
+          {sliders.map((ctrl) => (
+            <div key={ctrl.id}>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <label htmlFor={ctrl.id} className="font-semibold text-slate-800">
+                  {ctrl.label}
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    id={ctrl.numId}
+                    type="number"
+                    min={0}
+                    max={ctrl.max}
+                    step={ctrl.step}
+                    aria-label={`${ctrl.label} numeric value`}
+                    value={ctrl.value}
+                    onChange={(e) =>
+                      ctrl.onChange(clampNumericInput(e.target.value, ctrl.max))
+                    }
+                    className="h-7 w-20 rounded border border-slate-200 bg-slate-50 px-2 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-blue-700 focus:bg-white focus:outline-none"
+                  />
+                  <span className="font-mono tabular-nums text-slate-500">
+                    Sub-index {ctrl.subIndex}
+                  </span>
+                </div>
+              </div>
+              <input
+                id={ctrl.id}
+                type="range"
+                min={0}
+                max={ctrl.max}
+                step={ctrl.step}
+                value={Math.min(ctrl.max, ctrl.value)}
+                onChange={(e) => ctrl.onChange(Number(e.target.value))}
+                className="mt-2 h-2 w-full cursor-pointer accent-blue-700"
+              />
             </div>
-            <input
-              id="calc-pm25"
-              type="range"
-              min="0"
-              max="350"
-              step="0.5"
-              value={Math.min(350, pm25)}
-              onChange={(e) => setPm25(Number(e.target.value))}
-              className="mt-2 h-2 w-full cursor-pointer accent-blue-700"
-            />
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between text-xs">
-              <label htmlFor="calc-pm10" className="font-semibold text-slate-800">
-                PM10 Coarse Particulate (µg/m³)
-              </label>
-              <span className="font-mono tabular-nums text-slate-600">
-                {pm10.toFixed(1)} µg/m³ · Sub-index {calcResult.subIndices.pm10}
-              </span>
-            </div>
-            <input
-              id="calc-pm10"
-              type="range"
-              min="0"
-              max="500"
-              step="1"
-              value={Math.min(500, pm10)}
-              onChange={(e) => setPm10(Number(e.target.value))}
-              className="mt-2 h-2 w-full cursor-pointer accent-blue-700"
-            />
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between text-xs">
-              <label htmlFor="calc-o3" className="font-semibold text-slate-800">
-                Ground-Level Ozone O₃ (µg/m³)
-              </label>
-              <span className="font-mono tabular-nums text-slate-600">
-                {o3.toFixed(1)} µg/m³ · Sub-index {calcResult.subIndices.o3}
-              </span>
-            </div>
-            <input
-              id="calc-o3"
-              type="range"
-              min="0"
-              max="260"
-              step="1"
-              value={o3}
-              onChange={(e) => setO3(Number(e.target.value))}
-              className="mt-2 h-2 w-full cursor-pointer accent-blue-700"
-            />
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between text-xs">
-              <label htmlFor="calc-no2" className="font-semibold text-slate-800">
-                Nitrogen Dioxide NO₂ (µg/m³)
-              </label>
-              <span className="font-mono tabular-nums text-slate-600">
-                {no2.toFixed(1)} µg/m³ · Sub-index {calcResult.subIndices.no2}
-              </span>
-            </div>
-            <input
-              id="calc-no2"
-              type="range"
-              min="0"
-              max="250"
-              step="1"
-              value={no2}
-              onChange={(e) => setNo2(Number(e.target.value))}
-              className="mt-2 h-2 w-full cursor-pointer accent-blue-700"
-            />
-          </div>
+          ))}
         </div>
       </div>
     </section>

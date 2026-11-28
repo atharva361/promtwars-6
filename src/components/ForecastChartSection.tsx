@@ -1,7 +1,14 @@
 import { useMemo, useState } from 'react';
-import { AqiScale, HourlyForecastPoint, getAqiCategory, getEuAqiCategory } from '../utils/airQuality';
-
-type ForecastMetric = 'aqi' | 'pm25' | 'pm10' | 'o3' | 'no2';
+import {
+  AqiScale,
+  HourlyForecastPoint,
+  getAqiCategory,
+  getEuAqiCategory,
+} from '../utils/airQuality';
+import {
+  ForecastChartMetric,
+  computeForecastChartLayout,
+} from '../utils/chartGeometry';
 
 interface ForecastChartSectionProps {
   cityName: string;
@@ -10,7 +17,7 @@ interface ForecastChartSectionProps {
 }
 
 const METRIC_META: Record<
-  ForecastMetric,
+  ForecastChartMetric,
   { label: string; unit: string; whoThreshold: number; stroke: string }
 > = {
   aqi: { label: 'AQI', unit: 'index', whoThreshold: 50, stroke: '#1D4ED8' },
@@ -20,60 +27,28 @@ const METRIC_META: Record<
   no2: { label: 'NO₂', unit: 'µg/m³', whoThreshold: 25, stroke: '#4F46E5' },
 };
 
-export function ForecastChartSection({ cityName, hourly, scale }: ForecastChartSectionProps) {
-  const [metric, setMetric] = useState<ForecastMetric>('aqi');
+export function ForecastChartSection({
+  cityName,
+  hourly,
+  scale,
+}: ForecastChartSectionProps) {
+  const [metric, setMetric] = useState<ForecastChartMetric>('aqi');
   const [horizonHours, setHorizonHours] = useState<24 | 48>(24);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   const slice = useMemo(() => hourly.slice(0, horizonHours), [hourly, horizonHours]);
-
-  const series = useMemo(() => {
-    return slice.map((pt) => {
-      if (metric === 'aqi') return scale === 'us' ? pt.usAqi : pt.euAqi;
-      return pt[metric];
-    });
-  }, [slice, metric, scale]);
-
-  const stats = useMemo(() => {
-    if (series.length === 0) return { min: 0, max: 0, avg: 0 };
-    const min = Math.min(...series);
-    const max = Math.max(...series);
-    const avg = series.reduce((a, b) => a + b, 0) / series.length;
-    return { min, max, avg };
-  }, [series]);
-
   const meta = METRIC_META[metric];
   const threshold = metric === 'aqi' && scale === 'eu' ? 40 : meta.whoThreshold;
 
-  // SVG coordinate box
-  const width = 920;
-  const height = 240;
-  const padL = 48;
-  const padR = 20;
-  const padT = 20;
-  const padB = 34;
-  const plotW = width - padL - padR;
-  const plotH = height - padT - padB;
+  const layout = useMemo(
+    () => computeForecastChartLayout(slice, metric, scale, threshold),
+    [slice, metric, scale, threshold]
+  );
 
-  const yMax = Math.max(threshold * 1.25, stats.max * 1.15, 10);
-  const yMin = 0;
-
-  const getX = (i: number) =>
-    slice.length <= 1 ? padL : padL + (i / (slice.length - 1)) * plotW;
-  const getY = (val: number) =>
-    padT + plotH - ((val - yMin) / (yMax - yMin)) * plotH;
-
-  const polylinePoints = series.map((v, i) => `${getX(i).toFixed(1)},${getY(v).toFixed(1)}`).join(' ');
-  const areaPath =
-    series.length > 0
-      ? `M ${getX(0).toFixed(1)},${(padT + plotH).toFixed(1)} L ${series
-          .map((v, i) => `${getX(i).toFixed(1)},${getY(v).toFixed(1)}`)
-          .join(' L ')} L ${getX(series.length - 1).toFixed(1)},${(padT + plotH).toFixed(1)} Z`
-      : '';
-
-  const activeIdx = hoverIdx !== null && hoverIdx < slice.length ? hoverIdx : 0;
+  const activeIdx =
+    hoverIdx !== null && hoverIdx < slice.length ? hoverIdx : 0;
   const activePoint = slice[activeIdx];
-  const activeValue = series[activeIdx] ?? 0;
+  const activeValue = layout.series[activeIdx] ?? 0;
 
   const activeCategory =
     metric === 'aqi'
@@ -84,9 +59,24 @@ export function ForecastChartSection({ cityName, hourly, scale }: ForecastChartS
       ? 'Within Guideline'
       : 'Above Guideline';
 
-  const thresholdY = getY(threshold);
-  const yTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => Math.round(yMax * t));
   const xLabelStep = horizonHours === 24 ? 4 : 8;
+
+  const handleChartKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (slice.length === 0) return;
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      setHoverIdx((prev) => Math.min(slice.length - 1, (prev ?? 0) + 1));
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      setHoverIdx((prev) => Math.max(0, (prev ?? 0) - 1));
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      setHoverIdx(0);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      setHoverIdx(slice.length - 1);
+    }
+  };
 
   return (
     <section
@@ -96,7 +86,10 @@ export function ForecastChartSection({ cityName, hourly, scale }: ForecastChartS
     >
       <div className="flex flex-col gap-4 border-b border-slate-100 pb-5 lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <h2 id="forecast-heading" className="font-display text-lg font-semibold text-slate-900">
+          <h2
+            id="forecast-heading"
+            className="font-display text-lg font-semibold text-slate-900"
+          >
             {cityName} Diurnal Dispersion Forecast
           </h2>
           <p className="mt-0.5 text-xs text-slate-500">
@@ -111,7 +104,7 @@ export function ForecastChartSection({ cityName, hourly, scale }: ForecastChartS
             aria-label="Forecast pollutant channel"
             className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-1"
           >
-            {(Object.keys(METRIC_META) as ForecastMetric[]).map((m) => (
+            {(Object.keys(METRIC_META) as ForecastChartMetric[]).map((m) => (
               <button
                 key={m}
                 type="button"
@@ -170,7 +163,7 @@ export function ForecastChartSection({ cityName, hourly, scale }: ForecastChartS
 
       {/* Interactive Inspect HUD Bar */}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-4 text-xs">
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3" aria-live="polite">
           <span className="font-medium text-slate-500">Inspected Hour:</span>
           <span className="font-mono font-semibold text-slate-900">
             {activePoint?.label ?? 'Now'}
@@ -179,7 +172,8 @@ export function ForecastChartSection({ cityName, hourly, scale }: ForecastChartS
             ·
           </span>
           <span className="font-mono font-semibold tabular-nums text-blue-700">
-            {metric === 'aqi' ? Math.round(activeValue) : activeValue.toFixed(1)} {meta.unit}
+            {metric === 'aqi' ? Math.round(activeValue) : activeValue.toFixed(1)}{' '}
+            {meta.unit}
           </span>
           <span aria-hidden="true" className="text-slate-300">
             ·
@@ -191,36 +185,53 @@ export function ForecastChartSection({ cityName, hourly, scale }: ForecastChartS
           <span>
             Peak:{' '}
             <strong className="text-slate-900">
-              {metric === 'aqi' ? Math.round(stats.max) : stats.max.toFixed(1)}
+              {metric === 'aqi'
+                ? Math.round(layout.stats.max)
+                : layout.stats.max.toFixed(1)}
             </strong>
           </span>
           <span>
             Low:{' '}
             <strong className="text-slate-900">
-              {metric === 'aqi' ? Math.round(stats.min) : stats.min.toFixed(1)}
+              {metric === 'aqi'
+                ? Math.round(layout.stats.min)
+                : layout.stats.min.toFixed(1)}
             </strong>
           </span>
           <span>
             Avg:{' '}
             <strong className="text-slate-900">
-              {metric === 'aqi' ? Math.round(stats.avg) : stats.avg.toFixed(1)}
+              {metric === 'aqi'
+                ? Math.round(layout.stats.avg)
+                : layout.stats.avg.toFixed(1)}
             </strong>
           </span>
         </div>
       </div>
 
       {/* Calibrated SVG Time-Series Chart */}
-      <div className="mt-3 w-full" data-testid="forecast-chart">
+      <div
+        className="mt-3 w-full rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+        data-testid="forecast-chart"
+        tabIndex={0}
+        role="application"
+        aria-label={`${meta.label} forecast chart for ${cityName}. Use Left and Right arrow keys to inspect hours.`}
+        onKeyDown={handleChartKeyDown}
+      >
         <svg
-          viewBox={`0 0 ${width} ${height}`}
+          viewBox={`0 0 ${layout.width} ${layout.height}`}
           className="h-52 w-full cursor-crosshair select-none sm:h-60"
           role="img"
           aria-label={`${meta.label} forecast over next ${horizonHours} hours`}
           onMouseLeave={() => setHoverIdx(null)}
           onMouseMove={(e) => {
+            if (slice.length <= 1) return;
             const rect = e.currentTarget.getBoundingClientRect();
-            const relX = ((e.clientX - rect.left) / rect.width) * width;
-            const norm = Math.max(0, Math.min(1, (relX - padL) / plotW));
+            const relX = ((e.clientX - rect.left) / rect.width) * layout.width;
+            const norm = Math.max(
+              0,
+              Math.min(1, (relX - layout.padL) / layout.plotW)
+            );
             const idx = Math.round(norm * (slice.length - 1));
             setHoverIdx(idx);
           }}
@@ -233,20 +244,23 @@ export function ForecastChartSection({ cityName, hourly, scale }: ForecastChartS
           </defs>
 
           {/* Horizontal Y Grid Lines */}
-          {yTicks.map((tick) => {
-            const y = getY(tick);
+          {layout.yTicks.map((tick) => {
+            const y =
+              layout.padT +
+              layout.plotH -
+              (tick / layout.yMax) * layout.plotH;
             return (
               <g key={tick}>
                 <line
-                  x1={padL}
+                  x1={layout.padL}
                   y1={y}
-                  x2={width - padR}
+                  x2={layout.width - layout.padR}
                   y2={y}
                   stroke="#F1F5F9"
                   strokeWidth="1"
                 />
                 <text
-                  x={padL - 8}
+                  x={layout.padL - 8}
                   y={y + 4}
                   textAnchor="end"
                   className="font-mono text-[11px] tabular-nums"
@@ -259,51 +273,56 @@ export function ForecastChartSection({ cityName, hourly, scale }: ForecastChartS
           })}
 
           {/* Reference Threshold Line */}
-          {thresholdY >= padT && thresholdY <= padT + plotH && (
-            <g>
-              <line
-                x1={padL}
-                y1={thresholdY}
-                x2={width - padR}
-                y2={thresholdY}
-                stroke="#D97706"
-                strokeWidth="1"
-                strokeDasharray="4 4"
-              />
-              <text
-                x={width - padR}
-                y={thresholdY - 5}
-                textAnchor="end"
-                className="font-mono text-[11px]"
-                fill="#B45309"
-              >
-                {metric === 'aqi' ? `Guideline (${threshold})` : `WHO Limit (${threshold})`}
-              </text>
-            </g>
-          )}
+          {layout.thresholdY >= layout.padT &&
+            layout.thresholdY <= layout.padT + layout.plotH && (
+              <g>
+                <line
+                  x1={layout.padL}
+                  y1={layout.thresholdY}
+                  x2={layout.width - layout.padR}
+                  y2={layout.thresholdY}
+                  stroke="#D97706"
+                  strokeWidth="1"
+                  strokeDasharray="4 4"
+                />
+                <text
+                  x={layout.width - layout.padR}
+                  y={layout.thresholdY - 5}
+                  textAnchor="end"
+                  className="font-mono text-[11px]"
+                  fill="#B45309"
+                >
+                  {metric === 'aqi'
+                    ? `Guideline (${threshold})`
+                    : `WHO Limit (${threshold})`}
+                </text>
+              </g>
+            )}
 
           {/* Area & Trajectory Line */}
-          {areaPath && <path d={areaPath} fill="url(#forecastFill)" />}
-          {polylinePoints && (
+          {layout.areaPath && (
+            <path d={layout.areaPath} fill="url(#forecastFill)" />
+          )}
+          {layout.polylinePoints && (
             <polyline
               fill="none"
               stroke={meta.stroke}
               strokeWidth="2.25"
               strokeLinejoin="round"
               strokeLinecap="round"
-              points={polylinePoints}
+              points={layout.polylinePoints}
             />
           )}
 
           {/* X-Axis Hour Labels */}
           {slice.map((pt, i) => {
             if (i % xLabelStep !== 0 && i !== slice.length - 1) return null;
-            const x = getX(i);
+            const x = layout.coords[i]?.x ?? layout.padL;
             return (
               <text
                 key={pt.timeIso + i}
                 x={x}
-                y={height - 10}
+                y={layout.height - 10}
                 textAnchor="middle"
                 className="font-mono text-[11px]"
                 fill="#64748B"
@@ -314,20 +333,20 @@ export function ForecastChartSection({ cityName, hourly, scale }: ForecastChartS
           })}
 
           {/* Crosshair & Active Data Marker */}
-          {slice.length > 0 && (
+          {slice.length > 0 && layout.coords[activeIdx] && (
             <g>
               <line
-                x1={getX(activeIdx)}
-                y1={padT}
-                x2={getX(activeIdx)}
-                y2={padT + plotH}
+                x1={layout.coords[activeIdx].x}
+                y1={layout.padT}
+                x2={layout.coords[activeIdx].x}
+                y2={layout.padT + layout.plotH}
                 stroke="#94A3B8"
                 strokeWidth="1"
                 strokeDasharray="3 3"
               />
               <circle
-                cx={getX(activeIdx)}
-                cy={getY(activeValue)}
+                cx={layout.coords[activeIdx].x}
+                cy={layout.coords[activeIdx].y}
                 r="4.5"
                 fill="#FFFFFF"
                 stroke={meta.stroke}
