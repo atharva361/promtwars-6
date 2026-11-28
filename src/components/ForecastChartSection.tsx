@@ -1,0 +1,342 @@
+import { useMemo, useState } from 'react';
+import { AqiScale, HourlyForecastPoint, getAqiCategory, getEuAqiCategory } from '../utils/airQuality';
+
+type ForecastMetric = 'aqi' | 'pm25' | 'pm10' | 'o3' | 'no2';
+
+interface ForecastChartSectionProps {
+  cityName: string;
+  hourly: HourlyForecastPoint[];
+  scale: AqiScale;
+}
+
+const METRIC_META: Record<
+  ForecastMetric,
+  { label: string; unit: string; whoThreshold: number; stroke: string }
+> = {
+  aqi: { label: 'AQI', unit: 'index', whoThreshold: 50, stroke: '#1D4ED8' },
+  pm25: { label: 'PM2.5', unit: 'µg/m³', whoThreshold: 15, stroke: '#0284C7' },
+  pm10: { label: 'PM10', unit: 'µg/m³', whoThreshold: 45, stroke: '#0D9488' },
+  o3: { label: 'O₃', unit: 'µg/m³', whoThreshold: 100, stroke: '#D97706' },
+  no2: { label: 'NO₂', unit: 'µg/m³', whoThreshold: 25, stroke: '#4F46E5' },
+};
+
+export function ForecastChartSection({ cityName, hourly, scale }: ForecastChartSectionProps) {
+  const [metric, setMetric] = useState<ForecastMetric>('aqi');
+  const [horizonHours, setHorizonHours] = useState<24 | 48>(24);
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  const slice = useMemo(() => hourly.slice(0, horizonHours), [hourly, horizonHours]);
+
+  const series = useMemo(() => {
+    return slice.map((pt) => {
+      if (metric === 'aqi') return scale === 'us' ? pt.usAqi : pt.euAqi;
+      return pt[metric];
+    });
+  }, [slice, metric, scale]);
+
+  const stats = useMemo(() => {
+    if (series.length === 0) return { min: 0, max: 0, avg: 0 };
+    const min = Math.min(...series);
+    const max = Math.max(...series);
+    const avg = series.reduce((a, b) => a + b, 0) / series.length;
+    return { min, max, avg };
+  }, [series]);
+
+  const meta = METRIC_META[metric];
+  const threshold = metric === 'aqi' && scale === 'eu' ? 40 : meta.whoThreshold;
+
+  // SVG coordinate box
+  const width = 920;
+  const height = 240;
+  const padL = 48;
+  const padR = 20;
+  const padT = 20;
+  const padB = 34;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+
+  const yMax = Math.max(threshold * 1.25, stats.max * 1.15, 10);
+  const yMin = 0;
+
+  const getX = (i: number) =>
+    slice.length <= 1 ? padL : padL + (i / (slice.length - 1)) * plotW;
+  const getY = (val: number) =>
+    padT + plotH - ((val - yMin) / (yMax - yMin)) * plotH;
+
+  const polylinePoints = series.map((v, i) => `${getX(i).toFixed(1)},${getY(v).toFixed(1)}`).join(' ');
+  const areaPath =
+    series.length > 0
+      ? `M ${getX(0).toFixed(1)},${(padT + plotH).toFixed(1)} L ${series
+          .map((v, i) => `${getX(i).toFixed(1)},${getY(v).toFixed(1)}`)
+          .join(' L ')} L ${getX(series.length - 1).toFixed(1)},${(padT + plotH).toFixed(1)} Z`
+      : '';
+
+  const activeIdx = hoverIdx !== null && hoverIdx < slice.length ? hoverIdx : 0;
+  const activePoint = slice[activeIdx];
+  const activeValue = series[activeIdx] ?? 0;
+
+  const activeCategory =
+    metric === 'aqi'
+      ? scale === 'us'
+        ? getAqiCategory(activeValue).shortLabel
+        : getEuAqiCategory(activeValue).shortLabel
+      : activeValue <= threshold
+      ? 'Within Guideline'
+      : 'Above Guideline';
+
+  const thresholdY = getY(threshold);
+  const yTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => Math.round(yMax * t));
+  const xLabelStep = horizonHours === 24 ? 4 : 8;
+
+  return (
+    <section
+      id="forecast"
+      aria-labelledby="forecast-heading"
+      className="rounded-xl border border-slate-200 bg-white p-6"
+    >
+      <div className="flex flex-col gap-4 border-b border-slate-100 pb-5 lg:flex-row lg:items-center lg:justify-between">
+        <div>
+          <h2 id="forecast-heading" className="font-display text-lg font-semibold text-slate-900">
+            {cityName} Diurnal Dispersion Forecast
+          </h2>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Hourly concentration trajectory modeled with traffic and photochemical cycles
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Metric Selector */}
+          <div
+            role="group"
+            aria-label="Forecast pollutant channel"
+            className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-1"
+          >
+            {(Object.keys(METRIC_META) as ForecastMetric[]).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setMetric(m)}
+                aria-pressed={metric === m}
+                className={`min-h-8 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  metric === m
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {METRIC_META[m].label}
+              </button>
+            ))}
+          </div>
+
+          {/* Horizon Toggle */}
+          <div
+            role="group"
+            aria-label="Forecast time window"
+            className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-1"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setHorizonHours(24);
+                setHoverIdx(null);
+              }}
+              aria-pressed={horizonHours === 24}
+              className={`min-h-8 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                horizonHours === 24
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              24 Hours
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setHorizonHours(48);
+                setHoverIdx(null);
+              }}
+              aria-pressed={horizonHours === 48}
+              className={`min-h-8 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                horizonHours === 48
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              48 Hours
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Interactive Inspect HUD Bar */}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-4 text-xs">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="font-medium text-slate-500">Inspected Hour:</span>
+          <span className="font-mono font-semibold text-slate-900">
+            {activePoint?.label ?? 'Now'}
+          </span>
+          <span aria-hidden="true" className="text-slate-300">
+            ·
+          </span>
+          <span className="font-mono font-semibold tabular-nums text-blue-700">
+            {metric === 'aqi' ? Math.round(activeValue) : activeValue.toFixed(1)} {meta.unit}
+          </span>
+          <span aria-hidden="true" className="text-slate-300">
+            ·
+          </span>
+          <span className="font-medium text-slate-700">{activeCategory}</span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-5 font-mono tabular-nums text-slate-600">
+          <span>
+            Peak:{' '}
+            <strong className="text-slate-900">
+              {metric === 'aqi' ? Math.round(stats.max) : stats.max.toFixed(1)}
+            </strong>
+          </span>
+          <span>
+            Low:{' '}
+            <strong className="text-slate-900">
+              {metric === 'aqi' ? Math.round(stats.min) : stats.min.toFixed(1)}
+            </strong>
+          </span>
+          <span>
+            Avg:{' '}
+            <strong className="text-slate-900">
+              {metric === 'aqi' ? Math.round(stats.avg) : stats.avg.toFixed(1)}
+            </strong>
+          </span>
+        </div>
+      </div>
+
+      {/* Calibrated SVG Time-Series Chart */}
+      <div className="mt-3 w-full" data-testid="forecast-chart">
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          className="h-52 w-full cursor-crosshair select-none sm:h-60"
+          role="img"
+          aria-label={`${meta.label} forecast over next ${horizonHours} hours`}
+          onMouseLeave={() => setHoverIdx(null)}
+          onMouseMove={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const relX = ((e.clientX - rect.left) / rect.width) * width;
+            const norm = Math.max(0, Math.min(1, (relX - padL) / plotW));
+            const idx = Math.round(norm * (slice.length - 1));
+            setHoverIdx(idx);
+          }}
+        >
+          <defs>
+            <linearGradient id="forecastFill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={meta.stroke} stopOpacity="0.16" />
+              <stop offset="100%" stopColor={meta.stroke} stopOpacity="0.01" />
+            </linearGradient>
+          </defs>
+
+          {/* Horizontal Y Grid Lines */}
+          {yTicks.map((tick) => {
+            const y = getY(tick);
+            return (
+              <g key={tick}>
+                <line
+                  x1={padL}
+                  y1={y}
+                  x2={width - padR}
+                  y2={y}
+                  stroke="#F1F5F9"
+                  strokeWidth="1"
+                />
+                <text
+                  x={padL - 8}
+                  y={y + 4}
+                  textAnchor="end"
+                  className="font-mono text-[11px] tabular-nums"
+                  fill="#94A3B8"
+                >
+                  {tick}
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Reference Threshold Line */}
+          {thresholdY >= padT && thresholdY <= padT + plotH && (
+            <g>
+              <line
+                x1={padL}
+                y1={thresholdY}
+                x2={width - padR}
+                y2={thresholdY}
+                stroke="#D97706"
+                strokeWidth="1"
+                strokeDasharray="4 4"
+              />
+              <text
+                x={width - padR}
+                y={thresholdY - 5}
+                textAnchor="end"
+                className="font-mono text-[11px]"
+                fill="#B45309"
+              >
+                {metric === 'aqi' ? `Guideline (${threshold})` : `WHO Limit (${threshold})`}
+              </text>
+            </g>
+          )}
+
+          {/* Area & Trajectory Line */}
+          {areaPath && <path d={areaPath} fill="url(#forecastFill)" />}
+          {polylinePoints && (
+            <polyline
+              fill="none"
+              stroke={meta.stroke}
+              strokeWidth="2.25"
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              points={polylinePoints}
+            />
+          )}
+
+          {/* X-Axis Hour Labels */}
+          {slice.map((pt, i) => {
+            if (i % xLabelStep !== 0 && i !== slice.length - 1) return null;
+            const x = getX(i);
+            return (
+              <text
+                key={pt.timeIso + i}
+                x={x}
+                y={height - 10}
+                textAnchor="middle"
+                className="font-mono text-[11px]"
+                fill="#64748B"
+              >
+                {pt.label}
+              </text>
+            );
+          })}
+
+          {/* Crosshair & Active Data Marker */}
+          {slice.length > 0 && (
+            <g>
+              <line
+                x1={getX(activeIdx)}
+                y1={padT}
+                x2={getX(activeIdx)}
+                y2={padT + plotH}
+                stroke="#94A3B8"
+                strokeWidth="1"
+                strokeDasharray="3 3"
+              />
+              <circle
+                cx={getX(activeIdx)}
+                cy={getY(activeValue)}
+                r="4.5"
+                fill="#FFFFFF"
+                stroke={meta.stroke}
+                strokeWidth="2.5"
+              />
+            </g>
+          )}
+        </svg>
+      </div>
+    </section>
+  );
+}

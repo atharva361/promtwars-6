@@ -1,0 +1,6 @@
+{
+  "name": "AeroPulse",
+  "description": "Urban air quality checker for real-time AQI monitoring, pollutant breakdowns, 48-hour dispersion forecasts, and health exposure guidance.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
