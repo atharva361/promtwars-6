@@ -1,7 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Bookmark, GitCompareArrows, Search, X } from 'lucide-react';
 import { FEATURED_CITY_IDS, URBAN_CITY_SEEDS } from '../data/urbanPresets';
-import { CitySearchResult, searchUrbanCities } from '../services/airQualityApi';
+import {
+  CitySearchResult,
+  searchUrbanCities,
+  toCitySearchResult,
+} from '../services/airQualityApi';
 import { AqiScale } from '../utils/airQuality';
 
 interface SearchToolbarProps {
@@ -20,7 +24,7 @@ interface SearchToolbarProps {
   onDismissNotice: () => void;
 }
 
-export function SearchToolbar({
+export const SearchToolbar = memo(function SearchToolbar({
   activeCityId,
   activeCityName,
   scale,
@@ -42,9 +46,13 @@ export function SearchToolbar({
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const submitAbortRef = useRef<AbortController | null>(null);
   const listboxId = 'city-search-listbox';
 
-  const featuredCities = URBAN_CITY_SEEDS.filter((c) => FEATURED_CITY_IDS.includes(c.id));
+  const featuredCities = useMemo(
+    () => URBAN_CITY_SEEDS.filter((c) => FEATURED_CITY_IDS.includes(c.id)),
+    []
+  );
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -54,7 +62,10 @@ export function SearchToolbar({
       }
     };
     document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      submitAbortRef.current?.abort();
+    };
   }, []);
 
   useEffect(() => {
@@ -105,20 +116,30 @@ export function SearchToolbar({
     }
 
     setSearchError(null);
-    if (openDropdown && highlightedIdx >= 0 && results[highlightedIdx]) {
-      handleChoose(results[highlightedIdx]);
+    const highlighted =
+      openDropdown && highlightedIdx >= 0 ? results[highlightedIdx] : undefined;
+    if (highlighted) {
+      handleChoose(highlighted);
       return;
     }
 
+    submitAbortRef.current?.abort();
+    const controller = new AbortController();
+    submitAbortRef.current = controller;
+
     setSearching(true);
     try {
-      const found = await searchUrbanCities(trimmed);
+      const found = await searchUrbanCities(trimmed, controller.signal);
+      if (controller.signal.aborted) return;
       setSearching(false);
-      if (found.length > 0) {
-        handleChoose(found[0]);
+      const firstResult = found[0];
+      if (firstResult) {
+        handleChoose(firstResult);
       }
     } catch {
-      setSearching(false);
+      if (!controller.signal.aborted) {
+        setSearching(false);
+      }
     }
   };
 
@@ -172,7 +193,7 @@ export function SearchToolbar({
               Search city or urban monitoring zone
             </label>
             <Search
-              className="pointer-events-none absolute left-3.5 h-4 w-4 text-slate-400"
+              className="pointer-events-none absolute left-3.5 h-4 w-4 text-slate-500"
               aria-hidden="true"
             />
             <input
@@ -196,7 +217,7 @@ export function SearchToolbar({
               onKeyDown={handleInputKeyDown}
               placeholder="Search any city (e.g., Tokyo, Paris, Chicago)…"
               autoComplete="off"
-              className={`h-11 w-full rounded-lg border bg-white pl-10 pr-24 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:outline-none ${
+              className={`h-11 w-full rounded-lg border bg-white pl-10 pr-24 text-sm text-slate-900 placeholder:text-slate-500 transition-colors focus:outline-none ${
                 searchError
                   ? 'border-rose-400 focus:border-rose-600'
                   : 'border-slate-200 focus:border-blue-700'
@@ -204,7 +225,7 @@ export function SearchToolbar({
             />
             <button
               type="submit"
-              className="absolute right-1.5 inline-flex h-8 items-center rounded-md bg-slate-900 px-3 text-xs font-semibold text-white transition-colors hover:bg-slate-800 whitespace-nowrap shrink-0"
+              className="absolute right-1.5 inline-flex h-8 items-center rounded-md bg-slate-900 px-3 text-xs font-semibold text-white transition-colors hover:bg-slate-800 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
             >
               {searching ? 'Checking…' : 'Check Air'}
             </button>
@@ -238,7 +259,7 @@ export function SearchToolbar({
                       id={`city-option-${city.id}`}
                       type="button"
                       role="option"
-                      aria-selected={city.id === activeCityId || isHighlighted}
+                      aria-selected={isHighlighted}
                       onMouseEnter={() => setHighlightedIdx(idx)}
                       onClick={() => handleChoose(city)}
                       className={`flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-sm transition-colors ${
@@ -247,11 +268,11 @@ export function SearchToolbar({
                     >
                       <span className="font-medium text-slate-900">
                         {city.name}
-                        <span className="font-normal text-slate-500">
+                        <span className="font-normal text-slate-600">
                           {city.region ? `, ${city.region}` : ''} · {city.country}
                         </span>
                       </span>
-                      <span className="font-mono text-xs tabular-nums text-slate-400 shrink-0">
+                      <span className="font-mono text-xs tabular-nums text-slate-500 shrink-0">
                         {city.latitude.toFixed(2)}, {city.longitude.toFixed(2)}
                       </span>
                     </button>
@@ -348,19 +369,9 @@ export function SearchToolbar({
               <button
                 key={city.id}
                 type="button"
-                onClick={() =>
-                  onSelectCity({
-                    id: city.id,
-                    name: city.name,
-                    country: city.country,
-                    region: city.region,
-                    latitude: city.latitude,
-                    longitude: city.longitude,
-                    timezone: city.timezone,
-                  })
-                }
+                onClick={() => onSelectCity(toCitySearchResult(city))}
                 aria-pressed={active}
-                className={`min-h-8 rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                className={`min-h-8 rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
                   active
                     ? 'bg-slate-900 text-white'
                     : 'bg-slate-100 text-slate-700 hover:bg-slate-200 hover:text-slate-900'
@@ -383,7 +394,7 @@ export function SearchToolbar({
                   type="button"
                   onClick={() => onSelectCity(city)}
                   aria-pressed={active}
-                  className={`min-h-8 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  className={`min-h-8 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
                     active
                       ? 'border-blue-700 bg-blue-50 text-blue-800'
                       : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -398,4 +409,4 @@ export function SearchToolbar({
       </div>
     </section>
   );
-}
+});

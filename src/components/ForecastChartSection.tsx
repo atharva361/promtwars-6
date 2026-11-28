@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
   AqiScale,
   HourlyForecastPoint,
@@ -27,7 +27,7 @@ const METRIC_META: Record<
   no2: { label: 'NO₂', unit: 'µg/m³', whoThreshold: 25, stroke: '#4F46E5' },
 };
 
-export function ForecastChartSection({
+export const ForecastChartSection = memo(function ForecastChartSection({
   cityName,
   hourly,
   scale,
@@ -264,7 +264,7 @@ export function ForecastChartSection({
                   y={y + 4}
                   textAnchor="end"
                   className="font-mono text-[11px] tabular-nums"
-                  fill="#94A3B8"
+                  fill="#64748B"
                 >
                   {tick}
                 </text>
@@ -358,4 +358,4 @@ export function ForecastChartSection({
       </div>
     </section>
   );
-}
+});

@@ -25,14 +25,14 @@ test('URBAN_CITY_SEEDS contains valid unique global cities and featured hubs res
 });
 
 test('buildHourlyForecastFromBaseline generates 48 hourly points starting at Now', () => {
-  const seed = URBAN_CITY_SEEDS[0];
+  const seed = URBAN_CITY_SEEDS[0]!;
   const hourly = buildHourlyForecastFromBaseline(
     seed.pollutants,
     3,
     '2026-11-28T10:15:00Z'
   );
   assert.equal(hourly.length, 48);
-  assert.equal(hourly[0].label, 'Now');
+  assert.equal(hourly[0]?.label, 'Now');
 
   for (const pt of hourly) {
     assert.ok(pt.usAqi >= 0 && pt.usAqi <= 500);

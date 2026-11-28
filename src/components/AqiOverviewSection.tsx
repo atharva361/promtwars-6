@@ -1,3 +1,4 @@
+import { memo, useMemo } from 'react';
 import { RefreshCw, Wind, Droplets, Thermometer, Sun } from 'lucide-react';
 import {
   AqiScale,
@@ -18,24 +19,29 @@ interface AqiOverviewSectionProps {
   onRefresh: () => void;
 }
 
-export function AqiOverviewSection({
+export const AqiOverviewSection = memo(function AqiOverviewSection({
   city,
   scale,
   loading,
   onRefresh,
 }: AqiOverviewSectionProps) {
-  const composite = calculateCompositeAqi(city.pollutants);
+  const composite = useMemo(() => calculateCompositeAqi(city.pollutants), [city.pollutants]);
   const displayedScore = scale === 'us' ? city.usAqi : city.euAqi;
-  const category =
-    scale === 'us' ? getAqiCategory(city.usAqi) : getEuAqiCategory(city.euAqi);
+  const category = useMemo(
+    () => (scale === 'us' ? getAqiCategory(city.usAqi) : getEuAqiCategory(city.euAqi)),
+    [scale, city.usAqi, city.euAqi]
+  );
   const dominantMeta = POLLUTANT_CATALOG.find((p) => p.key === composite.dominantPollutant);
-  const gauge = computeAqiGaugeGeometry(displayedScore, scale);
+  const gauge = useMemo(
+    () => computeAqiGaugeGeometry(displayedScore, scale),
+    [displayedScore, scale]
+  );
 
-  const observedTimeLabel = (() => {
+  const observedTimeLabel = useMemo(() => {
     const dt = new Date(city.observedAt);
     if (Number.isNaN(dt.getTime())) return 'Recent';
     return dt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-  })();
+  }, [city.observedAt]);
 
   return (
     <section
@@ -75,7 +81,7 @@ export function AqiOverviewSection({
           type="button"
           onClick={onRefresh}
           disabled={loading}
-          className="inline-flex min-h-9 items-center gap-1.5 self-start rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-60 whitespace-nowrap shrink-0 sm:self-auto"
+          className="inline-flex min-h-9 items-center gap-1.5 self-start rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-60 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 sm:self-auto"
         >
           <RefreshCw
             className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
@@ -266,7 +272,7 @@ export function AqiOverviewSection({
                     <span className="font-mono text-sm font-semibold tabular-nums text-slate-900">
                       {meta.key === 'co' ? Math.round(value).toLocaleString() : value.toFixed(1)}
                     </span>
-                    <span className="ml-1 font-mono text-[11px] text-slate-400">{meta.unit}</span>
+                    <span className="ml-1 font-mono text-[11px] text-slate-500">{meta.unit}</span>
                   </div>
                 </div>
               );
@@ -276,4 +282,4 @@ export function AqiOverviewSection({
       </div>
     </section>
   );
-}
+});

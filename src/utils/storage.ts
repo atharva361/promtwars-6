@@ -1,8 +1,14 @@
 import { CitySearchResult } from '../services/airQualityApi';
 import { AqiScale, CityAirQualityData } from './airQuality';
+import {
+  DEFAULT_LIFESTYLE_PROFILE,
+  LifestyleProfile,
+} from './sustainableActions';
 
 export const WATCHLIST_STORAGE_KEY = 'aeropulse_saved_cities_v1';
 export const SCALE_STORAGE_KEY = 'aeropulse_aqi_scale_v1';
+export const LIFESTYLE_STORAGE_KEY = 'aeropulse_lifestyle_v1';
+export const ADOPTED_ACTIONS_STORAGE_KEY = 'aeropulse_adopted_actions_v1';
 export const MAX_SAVED_CITIES = 6;
 export const MAX_COMPARED_CITIES = 3;
 
@@ -125,4 +131,86 @@ export function toggleComparisonCity(
     return [...list.slice(1), city];
   }
   return [...list, city];
+}
+
+export function loadLifestyleProfile(
+  storage: StorageLike | null = getDefaultStorage()
+): LifestyleProfile {
+  if (!storage) return DEFAULT_LIFESTYLE_PROFILE;
+  try {
+    const raw = storage.getItem(LIFESTYLE_STORAGE_KEY);
+    if (!raw) return DEFAULT_LIFESTYLE_PROFILE;
+    const parsed = JSON.parse(raw) as Partial<LifestyleProfile> | null;
+    if (!parsed || typeof parsed !== 'object') return DEFAULT_LIFESTYLE_PROFILE;
+
+    const commute =
+      parsed.commute === 'car' ||
+      parsed.commute === 'transit' ||
+      parsed.commute === 'bike_walk' ||
+      parsed.commute === 'remote'
+        ? parsed.commute
+        : DEFAULT_LIFESTYLE_PROFILE.commute;
+
+    const homeType =
+      parsed.homeType === 'apartment' ||
+      parsed.homeType === 'house' ||
+      parsed.homeType === 'shared'
+        ? parsed.homeType
+        : DEFAULT_LIFESTYLE_PROFILE.homeType;
+
+    const cookingFuel =
+      parsed.cookingFuel === 'gas' || parsed.cookingFuel === 'electric'
+        ? parsed.cookingFuel
+        : DEFAULT_LIFESTYLE_PROFILE.cookingFuel;
+
+    const activity =
+      parsed.activity === 'athlete' ||
+      parsed.activity === 'sensitive' ||
+      parsed.activity === 'standard'
+        ? parsed.activity
+        : DEFAULT_LIFESTYLE_PROFILE.activity;
+
+    return { commute, homeType, cookingFuel, activity };
+  } catch {
+    return DEFAULT_LIFESTYLE_PROFILE;
+  }
+}
+
+export function saveLifestyleProfile(
+  profile: LifestyleProfile,
+  storage: StorageLike | null = getDefaultStorage()
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(LIFESTYLE_STORAGE_KEY, JSON.stringify(profile));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadAdoptedActionIds(
+  storage: StorageLike | null = getDefaultStorage()
+): string[] {
+  if (!storage) return ['routine-shift-commute', 'indoor-ventilation-hack'];
+  try {
+    const raw = storage.getItem(ADOPTED_ACTIONS_STORAGE_KEY);
+    if (!raw) return ['routine-shift-commute', 'indoor-ventilation-hack'];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((id): id is string => typeof id === 'string');
+  } catch {
+    return [];
+  }
+}
+
+export function saveAdoptedActionIds(
+  ids: string[],
+  storage: StorageLike | null = getDefaultStorage()
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(ADOPTED_ACTIONS_STORAGE_KEY, JSON.stringify(ids));
+  } catch {
+    // Ignore storage quota errors
+  }
 }

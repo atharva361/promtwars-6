@@ -1,3 +1,4 @@
+import { memo, useMemo } from 'react';
 import { Trash2 } from 'lucide-react';
 import {
   AqiScale,
@@ -15,23 +16,28 @@ interface DistrictsAndCompareSectionProps {
   onRemoveComparedCity: (cityId: string) => void;
 }
 
-export function DistrictsAndCompareSection({
+export const DistrictsAndCompareSection = memo(function DistrictsAndCompareSection({
   activeCity,
   comparedCities,
   scale,
   onSelectComparedCity,
   onRemoveComparedCity,
 }: DistrictsAndCompareSectionProps) {
-  const microZones = computeUrbanMicroZones(
-    activeCity.pollutants,
-    activeCity.weather.windSpeedKmh,
-    activeCity.usAqi
+  const microZones = useMemo(
+    () =>
+      computeUrbanMicroZones(
+        activeCity.pollutants,
+        activeCity.weather.windSpeedKmh,
+        activeCity.usAqi
+      ),
+    [activeCity.pollutants, activeCity.weather.windSpeedKmh, activeCity.usAqi]
   );
 
-  const cleanestCityId =
-    comparedCities.length > 1
-      ? [...comparedCities].sort((a, b) => a.usAqi - b.usAqi)[0].id
-      : null;
+  const cleanestCityId = useMemo(() => {
+    if (comparedCities.length <= 1) return null;
+    const sorted = [...comparedCities].sort((a, b) => a.usAqi - b.usAqi);
+    return sorted[0]?.id ?? null;
+  }, [comparedCities]);
 
   return (
     <section
@@ -176,7 +182,7 @@ export function DistrictsAndCompareSection({
                           type="button"
                           onClick={() => onRemoveComparedCity(c.id)}
                           aria-label={`Remove ${c.name} from comparison`}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-rose-600"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-100 hover:text-rose-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
                         >
                           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
@@ -191,4 +197,4 @@ export function DistrictsAndCompareSection({
       </div>
     </section>
   );
-}
+});

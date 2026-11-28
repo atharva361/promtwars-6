@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import {
+  ActivityGuidance,
   CityAirQualityData,
   POLLUTANT_CATALOG,
   calculateCompositeAqi,
+  clampNumericInput,
   getAqiCategory,
   getExposureGuidance,
 } from '../utils/airQuality';
@@ -11,16 +13,19 @@ interface HealthAndCalculatorSectionProps {
   activeCity: CityAirQualityData;
 }
 
-function clampNumericInput(raw: string, max: number): number {
-  const parsed = Number.parseFloat(raw);
-  if (!Number.isFinite(parsed)) return 0;
-  return Math.min(max, Math.max(0, parsed));
+function getActivityStatusTone(status: ActivityGuidance['status']): string {
+  if (status === 'Recommended') return 'text-emerald-700';
+  if (status === 'Modify Intensity') return 'text-amber-700';
+  return 'text-rose-700';
 }
 
-export function HealthAndCalculatorSection({
+export const HealthAndCalculatorSection = memo(function HealthAndCalculatorSection({
   activeCity,
 }: HealthAndCalculatorSectionProps) {
-  const guidance = getExposureGuidance(activeCity.usAqi);
+  const guidance = useMemo(
+    () => getExposureGuidance(activeCity.usAqi),
+    [activeCity.usAqi]
+  );
 
   const [pm25, setPm25] = useState<number>(activeCity.pollutants.pm25);
   const [pm10, setPm10] = useState<number>(activeCity.pollutants.pm10);
@@ -34,8 +39,14 @@ export function HealthAndCalculatorSection({
     setNo2(activeCity.pollutants.no2);
   }, [activeCity.id, activeCity.pollutants]);
 
-  const calcResult = calculateCompositeAqi({ pm25, pm10, o3, no2 });
-  const calcCategory = getAqiCategory(calcResult.usAqi);
+  const calcResult = useMemo(
+    () => calculateCompositeAqi({ pm25, pm10, o3, no2 }),
+    [pm25, pm10, o3, no2]
+  );
+  const calcCategory = useMemo(
+    () => getAqiCategory(calcResult.usAqi),
+    [calcResult.usAqi]
+  );
   const dominantMeta = POLLUTANT_CATALOG.find(
     (p) => p.key === calcResult.dominantPollutant
   );
@@ -45,12 +56,6 @@ export function HealthAndCalculatorSection({
     setPm10(activeCity.pollutants.pm10);
     setO3(activeCity.pollutants.o3);
     setNo2(activeCity.pollutants.no2);
-  };
-
-  const statusTone = (status: string) => {
-    if (status === 'Recommended') return 'text-emerald-700';
-    if (status === 'Modify Intensity') return 'text-amber-700';
-    return 'text-rose-700';
   };
 
   const sliders = [
@@ -155,7 +160,7 @@ export function HealthAndCalculatorSection({
                 <span className="font-medium text-slate-900">{item.activity}</span>
                 <div className="flex items-center gap-3 text-right">
                   <span className="text-slate-500">{item.windowNote}</span>
-                  <span className={`font-semibold ${statusTone(item.status)}`}>
+                  <span className={`font-semibold ${getActivityStatusTone(item.status)}`}>
                     {item.status}
                   </span>
                 </div>
@@ -179,7 +184,7 @@ export function HealthAndCalculatorSection({
           <button
             type="button"
             onClick={handleSyncCity}
-            className="min-h-8 rounded-md border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap shrink-0"
+            className="min-h-8 rounded-md border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
           >
             Sync with {activeCity.name}
           </button>
@@ -246,8 +251,9 @@ export function HealthAndCalculatorSection({
                 max={ctrl.max}
                 step={ctrl.step}
                 value={Math.min(ctrl.max, ctrl.value)}
+                aria-valuetext={`${ctrl.value} µg/m³, sub-index ${ctrl.subIndex}`}
                 onChange={(e) => ctrl.onChange(Number(e.target.value))}
-                className="mt-2 h-2 w-full cursor-pointer accent-blue-700"
+                className="mt-2 h-2 w-full cursor-pointer accent-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
               />
             </div>
           ))}
@@ -255,4 +261,4 @@ export function HealthAndCalculatorSection({
       </div>
     </section>
   );
-}
+});

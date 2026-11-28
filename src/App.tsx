@@ -1,186 +1,93 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
 import { AqiOverviewSection } from './components/AqiOverviewSection';
 import { DistrictsAndCompareSection } from './components/DistrictsAndCompareSection';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ForecastChartSection } from './components/ForecastChartSection';
 import { Header } from './components/Header';
 import { HealthAndCalculatorSection } from './components/HealthAndCalculatorSection';
+import { LifestyleActionPlannerSection } from './components/LifestyleActionPlannerSection';
 import { SearchToolbar } from './components/SearchToolbar';
-import { URBAN_CITY_SEEDS, buildCityDataFromSeed } from './data/urbanPresets';
-import {
-  CitySearchResult,
-  fetchCityAirQuality,
-  findNearestPresetCity,
-} from './services/airQualityApi';
-import { AqiScale, CityAirQualityData } from './utils/airQuality';
-import {
-  loadSavedScale,
-  loadSavedWatchlist,
-  saveScale,
-  saveWatchlist,
-  toggleComparisonCity,
-  toggleWatchlistCity,
-} from './utils/storage';
+import { useAirQualityDashboard } from './hooks/useAirQualityDashboard';
 
 export default function App() {
-  const initialCity = buildCityDataFromSeed(URBAN_CITY_SEEDS[0]); // New York deterministic first paint
-  const initialLondon = buildCityDataFromSeed(URBAN_CITY_SEEDS[1]); // London for initial comparison
-
-  const [activeCity, setActiveCity] = useState<CityAirQualityData>(initialCity);
-  const [comparedCities, setComparedCities] = useState<CityAirQualityData[]>([
-    initialCity,
-    initialLondon,
-  ]);
-  const [savedCities, setSavedCities] = useState<CitySearchResult[]>(() => loadSavedWatchlist());
-  const [scale, setScale] = useState<AqiScale>(() => loadSavedScale());
-  const [loadingCity, setLoadingCity] = useState(false);
-  const [locating, setLocating] = useState(false);
-  const [locationNotice, setLocationNotice] = useState<string | null>(null);
-
-  const activeAbortRef = useRef<AbortController | null>(null);
-  const requestSeqRef = useRef(0);
-
-  const loadCity = useCallback(async (target: CitySearchResult) => {
-    activeAbortRef.current?.abort();
-    const controller = new AbortController();
-    activeAbortRef.current = controller;
-    const reqId = ++requestSeqRef.current;
-
-    setLoadingCity(true);
-    try {
-      const data = await fetchCityAirQuality(target, controller.signal);
-      if (reqId !== requestSeqRef.current || controller.signal.aborted) {
-        return;
-      }
-      setActiveCity(data);
-      setComparedCities((prev) =>
-        prev.map((item) => (item.id === data.id ? data : item))
-      );
-    } finally {
-      if (reqId === requestSeqRef.current) {
-        setLoadingCity(false);
-      }
-    }
-  }, []);
-
-  // Hydrate initial New York reading with live Open-Meteo telemetry on mount
-  useEffect(() => {
-    const ny = URBAN_CITY_SEEDS[0];
-    void loadCity({
-      id: ny.id,
-      name: ny.name,
-      country: ny.country,
-      region: ny.region,
-      latitude: ny.latitude,
-      longitude: ny.longitude,
-      timezone: ny.timezone,
-    });
-    return () => {
-      activeAbortRef.current?.abort();
-    };
-  }, [loadCity]);
-
-  useEffect(() => {
-    saveWatchlist(savedCities);
-  }, [savedCities]);
-
-  useEffect(() => {
-    saveScale(scale);
-  }, [scale]);
-
-  const handleUseMyLocation = () => {
-    if (!navigator.geolocation) {
-      setLocationNotice(
-        'Geolocation is unavailable in this browser. Search any city above to inspect its air quality.'
-      );
-      return;
-    }
-
-    setLocating(true);
-    setLocationNotice(null);
-
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const lat = Math.round(pos.coords.latitude * 1000) / 1000;
-        const lon = Math.round(pos.coords.longitude * 1000) / 1000;
-        const nearest = findNearestPresetCity(lat, lon);
-        const target: CitySearchResult = {
-          id: `geo-${lat.toFixed(2)}-${lon.toFixed(2)}`,
-          name: `Local Coordinates (${nearest.name} Metro)`,
-          country: nearest.country,
-          latitude: lat,
-          longitude: lon,
-          timezone: 'auto',
-        };
-        await loadCity(target);
-        setLocating(false);
-      },
-      () => {
-        setLocating(false);
-        setLocationNotice(
-          'Location permission was declined or unavailable. Select a hub or search any city below.'
-        );
-      },
-      { timeout: 5000 }
-    );
-  };
-
-  const isCurrentSaved = savedCities.some((c) => c.id === activeCity.id);
-  const handleToggleSaveCurrent = () => {
-    const entry: CitySearchResult = {
-      id: activeCity.id,
-      name: activeCity.name,
-      country: activeCity.country,
-      region: activeCity.region,
-      latitude: activeCity.latitude,
-      longitude: activeCity.longitude,
-      timezone: activeCity.timezone,
-    };
-    setSavedCities((prev) => toggleWatchlistCity(prev, entry));
-  };
-
-  const isCurrentCompared = comparedCities.some((c) => c.id === activeCity.id);
-  const handleToggleCompareCurrent = () => {
-    setComparedCities((prev) => toggleComparisonCity(prev, activeCity));
-  };
+  const {
+    activeCity,
+    comparedCities,
+    savedCities,
+    scale,
+    lifestyle,
+    adoptedIds,
+    loadingCity,
+    locating,
+    locationNotice,
+    isCurrentSaved,
+    isCurrentCompared,
+    setScale,
+    setLifestyle,
+    selectCity,
+    refreshActiveCity,
+    selectComparedCity,
+    removeComparedCity,
+    toggleSaveCurrent,
+    toggleCompareCurrent,
+    toggleAdoptAction,
+    useMyLocation,
+    dismissNotice,
+  } = useAirQualityDashboard();
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      <Header locating={locating} onUseMyLocation={handleUseMyLocation} />
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-slate-900 focus:px-4 focus:py-2 focus:text-xs focus:font-semibold focus:text-white focus:outline-2 focus:outline-offset-2 focus:outline-blue-700"
+      >
+        Skip to main content
+      </a>
+
+      <Header locating={locating} onUseMyLocation={useMyLocation} />
+
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {loadingCity
+          ? `Loading air quality telemetry for ${activeCity.name}`
+          : `Showing ${activeCity.name} air quality: ${
+              scale === 'us' ? activeCity.usAqi : activeCity.euAqi
+            } ${scale === 'us' ? 'US EPA AQI' : 'EU EAQI'}`}
+      </div>
 
       <ErrorBoundary>
-        <main className="mx-auto max-w-[1280px] space-y-6 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="mx-auto max-w-[1280px] space-y-6 px-4 py-6 focus:outline-none sm:px-6 lg:px-8 lg:py-8"
+        >
           <SearchToolbar
             activeCityId={activeCity.id}
             activeCityName={activeCity.name}
             scale={scale}
             onScaleChange={setScale}
-            onSelectCity={(city) => void loadCity(city)}
+            onSelectCity={(city) => void selectCity(city)}
             savedCities={savedCities}
             isCurrentSaved={isCurrentSaved}
-            onToggleSaveCurrent={handleToggleSaveCurrent}
+            onToggleSaveCurrent={toggleSaveCurrent}
             isCurrentCompared={isCurrentCompared}
-            onToggleCompareCurrent={handleToggleCompareCurrent}
+            onToggleCompareCurrent={toggleCompareCurrent}
             compareCount={comparedCities.length}
             locationNotice={locationNotice}
-            onDismissNotice={() => setLocationNotice(null)}
+            onDismissNotice={dismissNotice}
           />
 
           <AqiOverviewSection
             city={activeCity}
             scale={scale}
             loading={loadingCity}
-            onRefresh={() =>
-              void loadCity({
-                id: activeCity.id,
-                name: activeCity.name,
-                country: activeCity.country,
-                region: activeCity.region,
-                latitude: activeCity.latitude,
-                longitude: activeCity.longitude,
-                timezone: activeCity.timezone,
-              })
-            }
+            onRefresh={() => void refreshActiveCity()}
+          />
+
+          <LifestyleActionPlannerSection
+            activeCity={activeCity}
+            profile={lifestyle}
+            onProfileChange={setLifestyle}
+            adoptedIds={adoptedIds}
+            onToggleAdopt={toggleAdoptAction}
           />
 
           <ForecastChartSection
@@ -193,10 +100,8 @@ export default function App() {
             activeCity={activeCity}
             comparedCities={comparedCities}
             scale={scale}
-            onSelectComparedCity={(city) => setActiveCity(city)}
-            onRemoveComparedCity={(id) =>
-              setComparedCities((prev) => prev.filter((c) => c.id !== id))
-            }
+            onSelectComparedCity={selectComparedCity}
+            onRemoveComparedCity={removeComparedCity}
           />
 
           <HealthAndCalculatorSection activeCity={activeCity} />
@@ -204,9 +109,14 @@ export default function App() {
       </ErrorBoundary>
 
       <footer className="mt-12 border-t border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-[1280px] flex-col gap-2 px-4 py-6 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
-          <span>AeroPulse Urban Air Quality Checker · Standards based on US EPA 2024 &amp; WHO 2021 Guidelines</span>
-          <span>Atmospheric telemetry via Open-Meteo Copernicus CAMS &amp; local reference stations</span>
+        <div className="mx-auto flex max-w-[1280px] flex-col gap-2 px-4 py-6 text-xs text-slate-600 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
+          <span>
+            AeroPulse Urban Air Quality Checker · Standards based on US EPA 2024 &amp; WHO 2021
+            Guidelines
+          </span>
+          <span>
+            Atmospheric telemetry via Open-Meteo Copernicus CAMS &amp; local reference stations
+          </span>
         </div>
       </footer>
     </div>

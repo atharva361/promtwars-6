@@ -37,16 +37,16 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           role="alert"
           className="mx-auto my-12 max-w-xl rounded-xl border border-rose-200 bg-white p-6 text-slate-900"
         >
-          <h2 className="font-display text-lg font-semibold text-rose-800">
+          <h1 className="font-display text-lg font-semibold text-rose-800">
             Unable to display air quality dashboard
-          </h2>
+          </h1>
           <p className="mt-2 text-sm text-slate-600">
             {this.state.errorMessage}
           </p>
           <button
             type="button"
             onClick={this.handleReset}
-            className="mt-4 inline-flex min-h-10 items-center rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800"
+            className="mt-4 inline-flex min-h-10 items-center rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
           >
             Try Again
           </button>

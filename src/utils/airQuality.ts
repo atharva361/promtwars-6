@@ -179,7 +179,16 @@ const NO2_PPB_BREAKPOINTS: Breakpoint[] = [
   { cLow: 1250, cHigh: 2049, iLow: 301, iHigh: 500 },
 ];
 
+export function clampNumericInput(raw: string, max: number): number {
+  const parsed = Number.parseFloat(raw);
+  if (!Number.isFinite(parsed)) return 0;
+  return Math.min(max, Math.max(0, parsed));
+}
+
 function interpolateAqi(concentration: number, breakpoints: Breakpoint[], decimals: number): number {
+  if (!Number.isFinite(concentration)) {
+    return 0;
+  }
   const safeVal = Math.max(0, concentration);
   const factor = Math.pow(10, decimals);
   const truncated = Math.floor(safeVal * factor) / factor;
@@ -203,12 +212,14 @@ export function calculatePm10Aqi(pm10UgM3: number): number {
 }
 
 export function calculateOzoneAqi(o3UgM3: number): number {
+  if (!Number.isFinite(o3UgM3)) return 0;
   // Convert µg/m³ to ppb at 25°C, 1 atm (1 ppb O3 ≈ 1.96 µg/m³)
   const ppb = Math.max(0, o3UgM3) / 1.96;
   return interpolateAqi(ppb, O3_PPB_BREAKPOINTS, 0);
 }
 
 export function calculateNo2Aqi(no2UgM3: number): number {
+  if (!Number.isFinite(no2UgM3)) return 0;
   // Convert µg/m³ to ppb at 25°C, 1 atm (1 ppb NO2 ≈ 1.88 µg/m³)
   const ppb = Math.max(0, no2UgM3) / 1.88;
   return interpolateAqi(ppb, NO2_PPB_BREAKPOINTS, 0);
@@ -241,8 +252,9 @@ export function calculateCompositeAqi(readings: Partial<PollutantReadings>): Com
   ];
 
   pairs.sort((a, b) => b.value - a.value);
-  const usAqi = pairs[0].value;
-  const dominantPollutant = pairs[0].key;
+  const top = pairs[0] ?? { key: 'pm25' as const, value: 0 };
+  const usAqi = top.value;
+  const dominantPollutant = top.key;
 
   const euEaqi = calculateEuEaqiScore(readings);
   return {
@@ -264,14 +276,18 @@ export function calculateEuEaqiScore(readings: Partial<PollutantReadings>): {
   band: number;
   label: string;
 } {
-  const pm25 = Math.max(0, readings.pm25 ?? 0);
-  const pm10 = Math.max(0, readings.pm10 ?? 0);
-  const no2 = Math.max(0, readings.no2 ?? 0);
-  const o3 = Math.max(0, readings.o3 ?? 0);
+  const safe = (v: number | undefined): number =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.max(0, v) : 0;
 
-  const bandFor = (val: number, limits: number[]): number => {
+  const pm25 = safe(readings.pm25);
+  const pm10 = safe(readings.pm10);
+  const no2 = safe(readings.no2);
+  const o3 = safe(readings.o3);
+
+  const bandFor = (val: number, limits: readonly number[]): number => {
     for (let i = 0; i < limits.length; i++) {
-      if (val <= limits[i]) return i + 1;
+      const limit = limits[i];
+      if (limit !== undefined && val <= limit) return i + 1;
     }
     return 6;
   };
@@ -282,19 +298,19 @@ export function calculateEuEaqiScore(readings: Partial<PollutantReadings>): {
   const bO3 = bandFor(o3, [50, 100, 130, 240, 380]);
 
   const band = Math.max(bPm25, bPm10, bNo2, bO3);
-  const labels = ['Good', 'Fair', 'Moderate', 'Poor', 'Very Poor', 'Extremely Poor'];
+  const labels = ['Good', 'Fair', 'Moderate', 'Poor', 'Very Poor', 'Extremely Poor'] as const;
   // Approximate 0–100+ European EAQI continuous score aligned with Open-Meteo european_aqi
   const approxScore = Math.min(150, Math.round(Math.max(pm25 * 2, pm10, no2 * 0.5, o3 * 0.4)));
 
   return {
     score: approxScore,
     band,
-    label: labels[band - 1],
+    label: labels[band - 1] ?? 'Extremely Poor',
   };
 }
 
 export function getAqiCategory(usAqi: number): AqiCategoryMeta {
-  const v = Math.max(0, Math.round(usAqi));
+  const v = Number.isFinite(usAqi) ? Math.max(0, Math.round(usAqi)) : 0;
   if (v <= 50) {
     return {
       id: 'good',
@@ -380,7 +396,7 @@ export function getAqiCategory(usAqi: number): AqiCategoryMeta {
 }
 
 export function getEuAqiCategory(euAqi: number): AqiCategoryMeta {
-  const v = Math.max(0, Math.round(euAqi));
+  const v = Number.isFinite(euAqi) ? Math.max(0, Math.round(euAqi)) : 0;
   if (v <= 20) return { ...getAqiCategory(25), label: 'Good', shortLabel: 'Good', rangeLabel: '0–20' };
   if (v <= 40) return { ...getAqiCategory(45), label: 'Fair', shortLabel: 'Fair', rangeLabel: '21–40' };
   if (v <= 60) return { ...getAqiCategory(75), label: 'Moderate', shortLabel: 'Moderate', rangeLabel: '41–60' };
@@ -394,8 +410,9 @@ export function getWhoRatio(value: number, limit: number): {
   percentOfLimit: number;
   statusLabel: 'Within Limit' | 'Elevated' | 'Exceeds WHO';
 } {
-  const safeLimit = limit > 0 ? limit : 1;
-  const ratio = Math.max(0, value) / safeLimit;
+  const safeLimit = Number.isFinite(limit) && limit > 0 ? limit : 1;
+  const safeVal = Number.isFinite(value) ? Math.max(0, value) : 0;
+  const ratio = safeVal / safeLimit;
   const percentOfLimit = Math.round(ratio * 100);
   if (ratio <= 0.75) {
     return { ratio, percentOfLimit, statusLabel: 'Within Limit' };
@@ -407,9 +424,10 @@ export function getWhoRatio(value: number, limit: number): {
 }
 
 export function formatCompassDirection(degrees: number): string {
-  const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+  if (!Number.isFinite(degrees)) return 'N';
+  const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
   const normalized = ((degrees % 360) + 360) % 360;
-  return dirs[Math.round(normalized / 45) % 8];
+  return dirs[Math.round(normalized / 45) % 8] ?? 'N';
 }
 
 export interface MicroZoneReading {
@@ -429,11 +447,17 @@ export function computeUrbanMicroZones(
   windSpeedKmh: number,
   cityUsAqi?: number
 ): MicroZoneReading[] {
+  const safeWind = Number.isFinite(windSpeedKmh) ? Math.max(0, windSpeedKmh) : 10;
   // Higher wind speed narrows micro-environment variance by dispersing street-canyon buildup
-  const stagnationBoost = windSpeedKmh < 8 ? 1.18 : windSpeedKmh < 16 ? 1.0 : 0.88;
+  const stagnationBoost = safeWind < 8 ? 1.18 : safeWind < 16 ? 1.0 : 0.88;
   const instantBaseAqi = Math.max(1, calculateCompositeAqi(basePollutants).usAqi);
   const referenceCityAqi =
-    typeof cityUsAqi === 'number' && cityUsAqi >= 0 ? Math.round(cityUsAqi) : instantBaseAqi;
+    typeof cityUsAqi === 'number' && Number.isFinite(cityUsAqi) && cityUsAqi >= 0
+      ? Math.round(cityUsAqi)
+      : instantBaseAqi;
+
+  const basePm25 = Number.isFinite(basePollutants.pm25) ? Math.max(0, basePollutants.pm25) : 0;
+  const baseNo2 = Number.isFinite(basePollutants.no2) ? Math.max(0, basePollutants.no2) : 0;
 
   const specs = [
     {
@@ -471,8 +495,8 @@ export function computeUrbanMicroZones(
   ];
 
   return specs.map((spec) => {
-    const zonePm25 = Math.round(basePollutants.pm25 * spec.pmFactor * 10) / 10;
-    const zoneNo2 = Math.round(basePollutants.no2 * spec.no2Factor * 10) / 10;
+    const zonePm25 = Math.round(basePm25 * spec.pmFactor * 10) / 10;
+    const zoneNo2 = Math.round(baseNo2 * spec.no2Factor * 10) / 10;
     const rawZoneAqi = calculateCompositeAqi({
       ...basePollutants,
       pm25: zonePm25,

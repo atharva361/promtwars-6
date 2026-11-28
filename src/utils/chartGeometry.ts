@@ -114,9 +114,11 @@ export function computeForecastChartLayout(
   const plotH = height - padT - padB;
 
   const series = slice.map((pt) => {
-    if (metric === 'aqi') return scale === 'us' ? pt.usAqi : pt.euAqi;
-    return pt[metric];
+    const raw = metric === 'aqi' ? (scale === 'us' ? pt.usAqi : pt.euAqi) : pt[metric];
+    return Number.isFinite(raw) ? Math.max(0, raw) : 0;
   });
+
+  const safeThreshold = Number.isFinite(threshold) ? Math.max(0, threshold) : 0;
 
   const stats =
     series.length === 0
@@ -127,7 +129,7 @@ export function computeForecastChartLayout(
           avg: series.reduce((a, b) => a + b, 0) / series.length,
         };
 
-  const yMax = Math.max(threshold * 1.25, stats.max * 1.15, 10);
+  const yMax = Math.max(safeThreshold * 1.25, stats.max * 1.15, 10);
   const yMin = 0;
 
   const getX = (i: number) =>
@@ -140,11 +142,13 @@ export function computeForecastChartLayout(
     .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
     .join(' ');
 
+  const firstCoord = coords[0];
+  const lastCoord = coords[coords.length - 1];
   const areaPath =
-    coords.length > 0
-      ? `M ${coords[0].x.toFixed(1)},${(padT + plotH).toFixed(1)} L ${coords
+    firstCoord && lastCoord
+      ? `M ${firstCoord.x.toFixed(1)},${(padT + plotH).toFixed(1)} L ${coords
           .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
-          .join(' L ')} L ${coords[coords.length - 1].x.toFixed(1)},${(
+          .join(' L ')} L ${lastCoord.x.toFixed(1)},${(
           padT + plotH
         ).toFixed(1)} Z`
       : '';
@@ -164,7 +168,7 @@ export function computeForecastChartLayout(
     stats,
     yMax,
     yTicks,
-    thresholdY: getY(threshold),
+    thresholdY: getY(safeThreshold),
     polylinePoints,
     areaPath,
     coords,

@@ -21,7 +21,58 @@ export interface CitySearchResult {
   timezone: string;
 }
 
+export function toCitySearchResult(
+  city: Pick<
+    CitySearchResult,
+    'id' | 'name' | 'country' | 'region' | 'latitude' | 'longitude' | 'timezone'
+  >
+): CitySearchResult {
+  return {
+    id: city.id,
+    name: city.name,
+    country: city.country,
+    region: city.region,
+    latitude: city.latitude,
+    longitude: city.longitude,
+    timezone: city.timezone,
+  };
+}
+
 const REQUEST_TIMEOUT_MS = 4500;
+const CACHE_TTL_MS = 60_000;
+
+interface CacheEntry<T> {
+  expiresAt: number;
+  value: T;
+}
+
+const searchCache = new Map<string, CacheEntry<CitySearchResult[]>>();
+const cityDataCache = new Map<string, CacheEntry<CityAirQualityData>>();
+
+export function clearApiCache(): void {
+  searchCache.clear();
+  cityDataCache.clear();
+}
+
+function getCachedValue<T>(cache: Map<string, CacheEntry<T>>, key: string): T | null {
+  const entry = cache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    cache.delete(key);
+    return null;
+  }
+  return entry.value;
+}
+
+function setCachedValue<T>(cache: Map<string, CacheEntry<T>>, key: string, value: T): void {
+  if (cache.size >= 40) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) {
+      cache.delete(oldestKey);
+    }
+  }
+  cache.set(key, { value, expiresAt: Date.now() + CACHE_TTL_MS });
+}
 
 async function fetchJsonWithTimeout<T>(
   url: string,
@@ -59,32 +110,21 @@ export async function searchUrbanCities(
 ): Promise<CitySearchResult[]> {
   const trimmed = query.trim();
   if (!trimmed) {
-    return URBAN_CITY_SEEDS.slice(0, 6).map((s) => ({
-      id: s.id,
-      name: s.name,
-      country: s.country,
-      region: s.region,
-      latitude: s.latitude,
-      longitude: s.longitude,
-      timezone: s.timezone,
-    }));
+    return URBAN_CITY_SEEDS.slice(0, 6).map(toCitySearchResult);
   }
 
   const lower = trimmed.toLowerCase();
+  const cached = getCachedValue(searchCache, lower);
+  if (cached) {
+    return cached;
+  }
+
   const localMatches: CitySearchResult[] = URBAN_CITY_SEEDS.filter(
     (s) =>
       s.name.toLowerCase().includes(lower) ||
       s.country.toLowerCase().includes(lower) ||
       s.region.toLowerCase().includes(lower)
-  ).map((s) => ({
-    id: s.id,
-    name: s.name,
-    country: s.country,
-    region: s.region,
-    latitude: s.latitude,
-    longitude: s.longitude,
-    timezone: s.timezone,
-  }));
+  ).map(toCitySearchResult);
 
   try {
     const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(
@@ -103,7 +143,7 @@ export async function searchUrbanCities(
     }>(url, signal);
 
     if (data.results && data.results.length > 0) {
-      return data.results.map((r) => ({
+      const mapped = data.results.map((r) => ({
         id: `${r.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${r.id}`,
         name: r.name,
         country: r.country ?? 'Global',
@@ -112,6 +152,8 @@ export async function searchUrbanCities(
         longitude: r.longitude,
         timezone: r.timezone ?? 'auto',
       }));
+      setCachedValue(searchCache, lower, mapped);
+      return mapped;
     }
   } catch (err) {
     if (signal?.aborted) {
@@ -179,8 +221,17 @@ interface OpenMeteoWeatherResponse {
 
 export async function fetchCityAirQuality(
   city: CitySearchResult,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  forceRefresh = false
 ): Promise<CityAirQualityData> {
+  const cacheKey = `${city.id}:${city.latitude.toFixed(2)},${city.longitude.toFixed(2)}`;
+  if (!forceRefresh) {
+    const cached = getCachedValue(cityDataCache, cacheKey);
+    if (cached) {
+      return cached;
+    }
+  }
+
   const presetMatch = URBAN_CITY_SEEDS.find(
     (s) => s.id === city.id || s.name.toLowerCase() === city.name.toLowerCase()
   );
@@ -222,7 +273,9 @@ export async function fetchCityAirQuality(
 
     for (let i = startIdx; i < Math.min(hourlyTimes.length, startIdx + 48); i++) {
       const tIso = hourlyTimes[i];
+      if (!tIso) continue;
       const dt = new Date(tIso);
+      const validTime = !Number.isNaN(dt.getTime());
       const pm25Val = Math.round((aqData.hourly?.pm2_5?.[i] ?? pollutants.pm25) * 10) / 10;
       const pm10Val = Math.round((aqData.hourly?.pm10?.[i] ?? pollutants.pm10) * 10) / 10;
       const o3Val = Math.round((aqData.hourly?.ozone?.[i] ?? pollutants.o3) * 10) / 10;
@@ -236,7 +289,9 @@ export async function fetchCityAirQuality(
         label:
           hourly.length === 0
             ? 'Now'
-            : dt.toLocaleTimeString('en-US', { hour: 'numeric', hour12: true }),
+            : validTime
+            ? dt.toLocaleTimeString('en-US', { hour: 'numeric', hour12: true })
+            : `+${hourly.length}h`,
         usAqi:
           typeof rawUs === 'number' && rawUs > 0
             ? Math.round(rawUs)
@@ -254,7 +309,7 @@ export async function fetchCityAirQuality(
 
     const pollenSum = Math.round((c.alder_pollen ?? 0) + (c.birch_pollen ?? 0) + (c.grass_pollen ?? 0));
 
-    return {
+    const result: CityAirQualityData = {
       id: city.id,
       name: city.name,
       country: city.country,
@@ -282,7 +337,13 @@ export async function fetchCityAirQuality(
           ? hourly
           : buildHourlyForecastFromBaseline(pollutants, Math.round(Math.abs(city.latitude))),
     };
-  } catch {
+
+    setCachedValue(cityDataCache, cacheKey, result);
+    return result;
+  } catch (err) {
+    if (signal?.aborted) {
+      throw err;
+    }
     if (presetMatch) {
       return buildCityDataFromSeed(presetMatch);
     }
@@ -328,7 +389,7 @@ export async function fetchCityAirQuality(
 }
 
 export function findNearestPresetCity(lat: number, lon: number): CitySearchResult {
-  let best = URBAN_CITY_SEEDS[0];
+  let best = URBAN_CITY_SEEDS[0]!;
   let minDist = Infinity;
   for (const seed of URBAN_CITY_SEEDS) {
     const d = Math.hypot(seed.latitude - lat, seed.longitude - lon);
@@ -337,13 +398,5 @@ export function findNearestPresetCity(lat: number, lon: number): CitySearchResul
       best = seed;
     }
   }
-  return {
-    id: best.id,
-    name: best.name,
-    country: best.country,
-    region: best.region,
-    latitude: best.latitude,
-    longitude: best.longitude,
-    timezone: best.timezone,
-  };
+  return toCitySearchResult(best);
 }

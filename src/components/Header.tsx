@@ -27,6 +27,12 @@ export function Header({ locating, onUseMyLocation }: HeaderProps) {
             Overview
           </a>
           <a
+            href="#action-plan"
+            className="py-1 transition-colors duration-150 hover:text-slate-900 hover:underline hover:underline-offset-4 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-700"
+          >
+            Action Plan
+          </a>
+          <a
             href="#forecast"
             className="py-1 transition-colors duration-150 hover:text-slate-900 hover:underline hover:underline-offset-4 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-700"
           >

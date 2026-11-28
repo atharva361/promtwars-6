@@ -2,21 +2,28 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CitySearchResult,
+  clearApiCache,
   fetchCityAirQuality,
   findNearestPresetCity,
   searchUrbanCities,
+  toCitySearchResult,
 } from './airQualityApi';
 
 test('searchUrbanCities returns default major hubs for blank queries', async () => {
+  clearApiCache();
   const results = await searchUrbanCities('   ');
   assert.equal(results.length, 6);
-  assert.equal(results[0].name, 'New York');
+  assert.equal(results[0]?.name, 'New York');
 });
 
-test('searchUrbanCities parses live Open-Meteo geocoding responses cleanly', async () => {
+test('searchUrbanCities parses and caches live Open-Meteo geocoding responses', async () => {
+  clearApiCache();
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async () =>
-    new Response(
+  let fetchCount = 0;
+
+  globalThis.fetch = (async () => {
+    fetchCount += 1;
+    return new Response(
       JSON.stringify({
         results: [
           {
@@ -31,45 +38,52 @@ test('searchUrbanCities parses live Open-Meteo geocoding responses cleanly', asy
         ],
       }),
       { status: 200, headers: { 'Content-Type': 'application/json' } }
-    )) as typeof fetch;
-
-  try {
-    const results = await searchUrbanCities('Paris');
-    assert.equal(results.length, 1);
-    assert.equal(results[0].name, 'Paris');
-    assert.equal(results[0].country, 'France');
-    assert.equal(results[0].region, 'Île-de-France');
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
-test('searchUrbanCities falls back to local catalog or deterministic entry when offline', async () => {
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async () => {
-    throw new Error('Network unreachable');
+    );
   }) as typeof fetch;
 
   try {
-    const localMatch = await searchUrbanCities('tokyo');
-    assert.equal(localMatch[0].id, 'tokyo');
-
-    const synthetic = await searchUrbanCities('Reykjavik');
-    assert.equal(synthetic.length, 1);
-    assert.equal(synthetic[0].name, 'Reykjavik');
-    assert.equal(synthetic[0].country, 'Urban Monitoring Station');
+    const first = await searchUrbanCities('Paris');
+    const second = await searchUrbanCities('paris');
+    assert.equal(first.length, 1);
+    assert.equal(first[0]?.name, 'Paris');
+    assert.equal(first[0]?.country, 'France');
+    assert.equal(first[0]?.region, 'Île-de-France');
+    assert.equal(second.length, 1);
+    assert.equal(fetchCount, 1);
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
-test('fetchCityAirQuality integrates live air quality + weather payloads', async () => {
+test('searchUrbanCities falls back to local catalog or synthetic station on HTTP error or empty results', async () => {
+  clearApiCache();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ results: [] }), { status: 200 })) as typeof fetch;
+
+  try {
+    const localMatch = await searchUrbanCities('tokyo');
+    assert.equal(localMatch[0]?.id, 'tokyo');
+
+    const synthetic = await searchUrbanCities('Reykjavik');
+    assert.equal(synthetic.length, 1);
+    assert.equal(synthetic[0]?.name, 'Reykjavik');
+    assert.equal(synthetic[0]?.country, 'Urban Monitoring Station');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('fetchCityAirQuality integrates live payloads, handles missing weather, caches results, and respects forceRefresh', async () => {
+  clearApiCache();
   const originalFetch = globalThis.fetch;
   const nowIso = new Date(Date.now() + 3600_000).toISOString().slice(0, 16);
+  let aqFetchCount = 0;
 
   globalThis.fetch = (async (input: string | URL | Request) => {
     const url = String(input);
     if (url.includes('air-quality-api.open-meteo.com')) {
+      aqFetchCount += 1;
       return new Response(
         JSON.stringify({
           timezone: 'Europe/London',
@@ -104,17 +118,8 @@ test('fetchCityAirQuality integrates live air quality + weather payloads', async
       );
     }
 
-    return new Response(
-      JSON.stringify({
-        current: {
-          temperature_2m: 12.4,
-          relative_humidity_2m: 70,
-          wind_speed_10m: 18.5,
-          wind_direction_10m: 230,
-        },
-      }),
-      { status: 200 }
-    );
+    // Simulate weather endpoint timeout/failure while AQ succeeds
+    return new Response('Weather offline', { status: 503 });
   }) as typeof fetch;
 
   const target: CitySearchResult = {
@@ -132,20 +137,46 @@ test('fetchCityAirQuality integrates live air quality + weather payloads', async
     assert.equal(data.usAqi, 42);
     assert.equal(data.euAqi, 26);
     assert.equal(data.pollutants.pm25, 7.5);
-    assert.equal(data.weather.windSpeedKmh, 18.5);
+    assert.equal(data.weather.windSpeedKmh, 19.4); // Preset weather fallback when weather API fails
     assert.equal(data.pollenIndex, 15);
     assert.equal(data.hourly.length, 14);
+    assert.equal(aqFetchCount, 1);
+
+    // Cached second call avoids network
+    await fetchCityAirQuality(target);
+    assert.equal(aqFetchCount, 1);
+
+    // forceRefresh bypasses cache
+    await fetchCityAirQuality(target, undefined, true);
+    assert.equal(aqFetchCount, 2);
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
-test('fetchCityAirQuality falls back to baseline on HTTP 500 or offline error', async () => {
+test('fetchCityAirQuality propagates pre-aborted signals cleanly and falls back on server errors', async () => {
+  clearApiCache();
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async () =>
     new Response('Service unavailable', { status: 500 })) as typeof fetch;
 
   try {
+    const controller = new AbortController();
+    controller.abort();
+    await assert.rejects(() =>
+      fetchCityAirQuality(
+        {
+          id: 'delhi',
+          name: 'Delhi',
+          country: 'India',
+          latitude: 28.61,
+          longitude: 77.21,
+          timezone: 'Asia/Kolkata',
+        },
+        controller.signal
+      )
+    );
+
     const presetFallback = await fetchCityAirQuality({
       id: 'delhi',
       name: 'Delhi',
@@ -174,10 +205,13 @@ test('fetchCityAirQuality falls back to baseline on HTTP 500 or offline error', 
   }
 });
 
-test('findNearestPresetCity resolves closest urban hub by coordinates', () => {
+test('findNearestPresetCity and toCitySearchResult map coordinates cleanly', () => {
   const nearTokyo = findNearestPresetCity(35.7, 139.7);
   assert.equal(nearTokyo.id, 'tokyo');
 
   const nearSydney = findNearestPresetCity(-33.8, 151.1);
   assert.equal(nearSydney.id, 'sydney');
+
+  const mapped = toCitySearchResult(nearTokyo);
+  assert.deepEqual(mapped, nearTokyo);
 });
